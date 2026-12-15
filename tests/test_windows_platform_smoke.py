@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import os
 import sys
 import pytest
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only live UIA & mss smoke test")
+@pytest.mark.skipif(sys.platform != "win32" or os.environ.get("CI") == "true", reason="Windows-only live UIA & mss smoke test requires interactive desktop")
 @pytest.mark.asyncio
 async def test_windows_live_uia_and_capture_smoke() -> None:
     from deskpilot_platform.windows.adapter import WindowsPlatformAdapter

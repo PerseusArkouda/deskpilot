@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "deskpilot-daemon"
 version = "0.1.0"
 description = "DeskPilot local daemon, FastAPI + WebSocket API, Streamable HTTP MCP host, and CLI."
-readme = "../../README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [

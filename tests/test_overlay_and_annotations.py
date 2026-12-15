@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import pytest
@@ -142,6 +143,7 @@ async def test_mcp_annotate_screen_tool(deskpilot_service) -> None:
     assert len(data["annotations"]) == 2
 
 
+@pytest.mark.skipif(os.environ.get("CI") == "true", reason="Qt overlay subprocess smoke test requires an interactive desktop session")
 def test_qt_overlay_subprocess_smoke(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DESKPILOT_HEADLESS", raising=False)
     service = QtOverlayService(

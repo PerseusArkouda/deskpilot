@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "deskpilot-platform"
 version = "0.1.0"
 description = "Cross-platform OS adapters (Windows UIA, macOS AX, Linux AT-SPI, Mock), mss capture, click-through overlay, ambient companion, and kill-switch."
-readme = "../../README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [
