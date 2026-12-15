@@ -1,0 +1,118 @@
+name: Release Standalone Apps
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. 0.1.0)"
+        required: false
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python & packaging dependencies
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\pip.exe install -e packages/deskpilot-core -e packages/deskpilot-platform -e packages/deskpilot-perception -e packages/deskpilot-mcp -e packages/deskpilot-daemon "pyinstaller>=6.10"
+      - name: Install Inno Setup
+        run: choco install innosetup -y
+      - name: Build Windows Installer & Portable ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          if (-not $ver -or $ver -eq "main") { $ver = "${{ inputs.version }}" }
+          .\packaging\build.ps1 -Version $ver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: release-artifacts/*
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python & Apple Vision OCR dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -e packages/deskpilot-core -e packages/deskpilot-platform -e packages/deskpilot-perception -e packages/deskpilot-mcp -e packages/deskpilot-daemon "pyobjc-framework-Vision>=10.0" "pyobjc-framework-Quartz>=10.0" "pyinstaller>=6.10"
+      - name: Build & Ad-hoc Sign macOS DMG
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -z "$VER" ] || [ "$VER" = "main" ]; then VER="${{ inputs.version }}"; fi
+          chmod +x packaging/build.sh
+          ./packaging/build.sh "$VER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: release-artifacts/*
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python & packaging dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -e packages/deskpilot-core -e packages/deskpilot-platform -e packages/deskpilot-perception -e packages/deskpilot-mcp -e packages/deskpilot-daemon "pyinstaller>=6.10"
+      - name: Build Linux Tarball
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -z "$VER" ] || [ "$VER" = "main" ]; then VER="${{ inputs.version }}"; fi
+          chmod +x packaging/build.sh
+          xvfb-run -a ./packaging/build.sh "$VER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: release-artifacts/*
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: all-artifacts/*
+          generate_release_notes: true
+          body: |
+            ### Standalone Bundles (No Python Required)
+            - **Windows:** Download `DeskPilot-Setup-*-win64.exe` (or portable `.zip`). If Windows SmartScreen prompts on an unsigned binary, click **More info → Run anyway**.
+            - **macOS (Unsigned Open-Source Build):** Drag `DeskPilot.app` into `/Applications`, then unlock Apple Gatekeeper once via Terminal:
+              ```bash
+              xattr -cr /Applications/DeskPilot.app
+              ```
+              Grant **Accessibility** and **Screen Recording** permissions in *System Settings → Privacy & Security*.
+            - **Linux:** Extract `DeskPilot-*-linux-*.tar.gz` and run `./DeskPilot/DeskPilot`. Install `tesseract-ocr` (+ language packs) for fast local OCR.

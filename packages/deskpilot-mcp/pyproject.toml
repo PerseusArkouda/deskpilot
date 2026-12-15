@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deskpilot-mcp"
+version = "0.1.0"
+description = "Model Context Protocol (MCP) server exposing DeskPilot perception, overlays, and safe OS actions."
+readme = "../../README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "deskpilot-core>=0.1.0",
+    "deskpilot-perception>=0.1.0",
+    "mcp>=1.2",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+deskpilot-mcp = "deskpilot_mcp.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

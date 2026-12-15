@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deskpilot-daemon"
+version = "0.1.0"
+description = "DeskPilot local daemon, FastAPI + WebSocket API, Streamable HTTP MCP host, and CLI."
+readme = "../../README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "deskpilot-core>=0.1.0",
+    "deskpilot-platform>=0.1.0",
+    "deskpilot-perception>=0.1.0",
+    "deskpilot-mcp>=0.1.0",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "websockets>=13.0",
+]
+
+[project.scripts]
+deskpilot = "deskpilot_daemon.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
