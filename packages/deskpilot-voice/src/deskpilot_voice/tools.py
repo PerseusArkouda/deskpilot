@@ -23,7 +23,7 @@ DEFAULT_VOICE_SYSTEM_PROMPT = (
     "instead of guessing x/y coordinates. "
     "MOUSE-FIRST POLICY: Prefer mouse interactions (click_target, perform_action move/click/drag/scroll) and control_window over keyboard shortcuts so behavior stays reliable across Windows, macOS, and Linux regardless of focus. Reserve keyboard input for typing text (type_into) or when the user explicitly requests a key/shortcut. "
     "If click_target returns status='offscreen', click the app's tab/search button (e.g. 'Search and manage tabs'), type a short keyword with type_into(text='...', press_enter=False) (omit target when the search box auto-focuses), and click 'Switch to Tab' or the matching dropdown item from 'Revealed controls' (only use down+enter if no clickable item is exposed). Verify post_window_title changed before moving on. "
-    "Video/media players and modern web apps auto-hide controls (play/pause, mute, volume slider, timeline) until hovered: always hover the player area first with perform_action(action='move', ...) and click or drag the controls shown in 'Revealed controls' instead of sending media/letter hotkeys. Always inspect 'Revealed controls' in action responses to finish multi-step adjustments immediately."
+    "Video/media players and modern web apps auto-hide controls (play/pause, mute, volume slider, timeline) until hovered: always hover the player area first with perform_action(action='move', ...) and click or drag the controls shown in 'Revealed controls' and NEVER send OS media keys like media_play_pause (which trigger background tabs) or letter hotkeys. Always inspect 'Revealed controls' in action responses to finish multi-step adjustments immediately."
 )
 
 
