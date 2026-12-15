@@ -150,15 +150,12 @@ class ActionVerifier:
             await asyncio.sleep(0.12)
             revealed_controls = await _collect_revealed()
 
-        if (
-            not revealed_controls
-            and pre.x is not None
-            and pre.y is not None
-            and post_win.title == pre.window_title
-            and region_ratio >= 0.08
-            and diff.diff_ratio < 0.25
-        ):
-            revealed_controls = await self._ocr_popup_fallback(pre.x, pre.y, diff)
+        if not revealed_controls and post_win.title == pre.window_title and diff.diff_ratio < 0.25:
+            if pre.x is not None and pre.y is not None and region_ratio >= 0.08:
+                revealed_controls = await self._ocr_popup_fallback(pre.x, pre.y, diff)
+            elif pre.x is None and diff.diff_ratio >= 0.03:
+                wb = post_win.bbox
+                revealed_controls = await self._ocr_popup_fallback(max(0, wb.x + wb.width // 2), max(0, wb.y + min(320, wb.height // 3)), diff)
 
         win_changed = post_win.title != pre.window_title
         changed = bool(diff.changed or region_ratio > 0.005 or win_changed or revealed_controls)
