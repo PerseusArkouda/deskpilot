@@ -865,7 +865,7 @@ class DeskPilotService:
                         to_x=request.to_x,
                         to_y=request.to_y,
                         action=request.action.value,
-                        label=request.label,
+                        label="" if request.action == ActionType.MOVE else request.label,
                         delta_y=request.delta_y,
                     )
                 )
