@@ -243,7 +243,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
             "If click_target returns status='offscreen', click the app's tab/search button (e.g. 'Search and manage tabs'), type a short keyword with type_into(text='...', press_enter=False) (omit target when the search box auto-focuses), and click 'Switch to Tab' or the matching item from 'Revealed controls' (only use down+enter if no clickable item is exposed). Always verify post_window_title changed before proceeding to the next step. "
             "Always inspect 'Revealed controls' in action responses (newly appeared sliders, menus, or popups) to complete multi-step adjustments immediately. "
             "Video/media players and modern web apps auto-hide controls (volume sliders, timelines, hover toolbars) until hovered: "
-            "always hover the video/player area first with perform_action(action='move', ...) and click or drag the controls shown in 'Revealed controls' and NEVER send OS media keys like media_play_pause (which trigger background tabs) or player keyboard shortcuts. "
+            "hover the player or Mute/Speaker button first (e.g. perform_action(action='move', target='Mute') or move over the lower-left player bar) to reveal the hidden Volume slider in 'Revealed controls', then click/drag the Volume slider or scroll over it and NEVER send OS media keys like media_play_pause (which trigger background tabs) or player keyboard shortcuts. "
             "CRITICAL FOR VISUAL ACCURACY: When highlighting, circling, pointing at, or placing a floating note beside something on screen, "
             "ALWAYS pass target='<exact visible text or UI element description>' (or element_id from get_screen_state) instead of guessing x/y coordinates."
         ),
