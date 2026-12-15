@@ -39,8 +39,10 @@ _THEME_PALETTES: dict[str, tuple[str, str]] = {
 
 _MOOD_COLORS: dict[str, tuple[str, str]] = {
     "idle": ("#10b981", "#0f172a"),
+    "listening": ("#22d3ee", "#083344"),
     "scanning": ("#06b6d4", "#082f49"),
     "thinking": ("#a855f7", "#2e1065"),
+    "speaking": ("#c084fc", "#2e1065"),
     "guiding": ("#10b981", "#064e3b"),
     "acting": ("#38bdf8", "#0c4a6e"),
     "blocked": ("#f59e0b", "#451a03"),
@@ -203,9 +205,12 @@ class CompanionOrbWindow(QWidget):
         self._status_text = "Ready"
         self._safety_mode = "guide"
         self._killed = False
+        self._audio_level = 0.0
+        self._audio_level_smooth = 0.0
 
         self._hovered = False
         self._drag_offset: QPointF | None = None
+        self._press_global_pos: QPointF | None = None
         self._user_moved = False
         self._expand_progress = 0.0
         self._phase = 0.0
@@ -257,18 +262,28 @@ class CompanionOrbWindow(QWidget):
             self.hide()
         self.update()
 
-    def apply_state(self, mood: str, status_text: str, safety_mode: str, killed: bool) -> None:
+    def apply_state(
+        self,
+        mood: str,
+        status_text: str,
+        safety_mode: str,
+        killed: bool,
+        audio_level: float = 0.0,
+    ) -> None:
         self._mood = mood or "idle"
         if status_text:
             self._status_text = status_text
         self._safety_mode = safety_mode or "guide"
         self._killed = bool(killed)
+        self._audio_level = max(0.0, min(1.0, float(audio_level)))
         self.update()
 
     def step_animation(self, dt: float) -> bool:
         if not self.isVisible():
             return False
         self._phase += dt * (2.6 if self._mood != "idle" else 1.3)
+        level_target = self._audio_level if self._mood in {"listening", "speaking"} else 0.0
+        self._audio_level_smooth += (level_target - self._audio_level_smooth) * min(1.0, dt * 14.0)
         # Collapse completely to a pure circular Orb when idle unless hovered or active.
         target = 1.0 if (self._hovered or self._mood != "idle" or self._killed) else 0.0
         if not self._config.get("show_status_bubble", True) and not self._hovered and self._killed is False:
@@ -298,6 +313,7 @@ class CompanionOrbWindow(QWidget):
 
     def mousePressEvent(self, event: Any) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            self._press_global_pos = event.globalPosition()
             self._drag_offset = event.globalPosition() - QPointF(self.pos())
             event.accept()
         elif event.button() == Qt.MouseButton.RightButton:
@@ -313,6 +329,11 @@ class CompanionOrbWindow(QWidget):
 
     def mouseReleaseEvent(self, event: Any) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._press_global_pos is not None:
+                delta = event.globalPosition() - self._press_global_pos
+                if math.hypot(delta.x(), delta.y()) < 5.0:
+                    _emit_event("toggle_voice")
+            self._press_global_pos = None
             self._drag_offset = None
             event.accept()
 
@@ -330,6 +351,7 @@ class CompanionOrbWindow(QWidget):
             "QMenu::item:selected { background-color: #1e293b; color: #38bdf8; }"
         )
         mode_target = "Guide" if self._safety_mode == "act" else "Act"
+        menu.addAction("Toggle Voice Listening", lambda: _emit_event("toggle_voice"))
         menu.addAction(f"Switch to {mode_target} Mode", lambda: _emit_event("toggle_mode"))
         menu.addAction("Clear Screen Drawings", lambda: _emit_event("clear_annotations"))
         menu.addAction("Open Web Cockpit", lambda: _emit_event("open_dashboard"))
@@ -450,12 +472,20 @@ class CompanionOrbWindow(QWidget):
     ) -> None:
         orb_rect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0)
 
-        # Animated orbital halo / arc
+        # Animated orbital halo / reactive voice waveform rings
         ring_pen = QPen(_color_from_hex(accent_hex, 235), 2.4)
         ring_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(ring_pen)
-        if self._mood in {"scanning", "thinking", "acting"}:
+        if self._mood in {"listening", "speaking"}:
+            amp = max(0.18, self._audio_level_smooth)
+            for ring_idx in range(2):
+                wave = 0.5 + 0.5 * math.sin(self._phase * (4.2 if self._mood == "speaking" else 3.2) - ring_idx * 1.4)
+                pad = 2.5 + ring_idx * 4.5 + amp * 6.5 * wave
+                ring_alpha = int(max(55, min(245, (210 - ring_idx * 75) * (0.45 + 0.55 * amp))))
+                p.setPen(QPen(_color_from_hex(accent_hex, ring_alpha), 2.2 - ring_idx * 0.5))
+                p.drawEllipse(orb_rect.adjusted(-pad, -pad, pad, pad))
+        elif self._mood in {"scanning", "thinking", "acting"}:
             start_deg = (self._phase * 155.0) % 360.0
             span = 115.0 if self._mood != "thinking" else 85.0
             p.drawArc(orb_rect.adjusted(-2.0, -2.0, 2.0, 2.0), int(start_deg * 16), int(span * 16))
@@ -1268,6 +1298,7 @@ class OverlayController:
         tray.setToolTip("DeskPilot — Hybrid Desktop Companion")
         menu = QMenu()
         menu.addAction("Open Web Cockpit", lambda: _emit_event("open_dashboard"))
+        menu.addAction("Toggle Voice Listening", lambda: _emit_event("toggle_voice"))
         menu.addAction("Show / Hide Companion Orb", lambda: _emit_event("toggle_companion"))
         menu.addAction("Switch Guide / Act Mode", lambda: _emit_event("toggle_mode"))
         menu.addAction("Clear Screen Drawings", lambda: _emit_event("clear_annotations"))
@@ -1329,6 +1360,7 @@ class OverlayController:
                     str(msg.get("status_text", "")),
                     str(msg.get("safety_mode", "guide")),
                     bool(msg.get("killed", False)),
+                    float(msg.get("audio_level", 0.0)),
                 )
             elif cmd == "show_annotations":
                 self._canvas.add_annotations(list(msg.get("annotations") or []))

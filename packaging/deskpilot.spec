@@ -21,6 +21,7 @@ hiddenimports = [
     "deskpilot_platform",
     "deskpilot_perception",
     "deskpilot_mcp",
+    "deskpilot_voice",
     "deskpilot_daemon",
     "PySide6.QtCore",
     "PySide6.QtGui",
@@ -45,12 +46,31 @@ for pkg in (
     "deskpilot_platform",
     "deskpilot_perception",
     "deskpilot_mcp",
+    "deskpilot_voice",
     "deskpilot_daemon",
 ):
     hiddenimports.extend(collect_submodules(pkg))
 
-for ext_pkg in ("uvicorn", "pynput"):
+for ext_pkg in (
+    "uvicorn",
+    "pynput",
+    "google.genai",
+    "sounddevice",
+    "edge_tts",
+    "miniaudio",
+    "faster_whisper",
+    "ctranslate2",
+    "onnxruntime",
+    "av",
+):
     hiddenimports.extend(collect_submodules(ext_pkg, on_error="ignore"))
+
+datas.extend(collect_data_files("sounddevice", on_error="ignore"))
+datas.extend(collect_data_files("faster_whisper", on_error="ignore"))
+binaries.extend(collect_dynamic_libs("sounddevice"))
+binaries.extend(collect_dynamic_libs("miniaudio"))
+binaries.extend(collect_dynamic_libs("ctranslate2"))
+binaries.extend(collect_dynamic_libs("onnxruntime"))
 
 hiddenimports.extend(
     collect_submodules("mcp", filter=lambda name: not name.startswith("mcp.cli"), on_error="ignore")
@@ -111,6 +131,7 @@ a = Analysis(
         str(ROOT / "packages" / "deskpilot-platform" / "src"),
         str(ROOT / "packages" / "deskpilot-perception" / "src"),
         str(ROOT / "packages" / "deskpilot-mcp" / "src"),
+        str(ROOT / "packages" / "deskpilot-voice" / "src"),
         str(ROOT / "packages" / "deskpilot-daemon" / "src"),
     ],
     binaries=binaries,

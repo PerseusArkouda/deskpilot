@@ -17,6 +17,32 @@ def _open_mss():
     return cls()
 
 
+def _clamp_region(bbox: BBox, monitor: dict[str, int] | None) -> dict[str, int]:
+    """Clamp a window bbox inside the virtual monitor so maximized borders (-8,-8) never shift mss grabs."""
+    if not monitor or "left" not in monitor or "width" not in monitor:
+        return {
+            "left": int(bbox.x),
+            "top": int(bbox.y),
+            "width": max(1, int(bbox.width)),
+            "height": max(1, int(bbox.height)),
+        }
+    mon_l = int(monitor["left"])
+    mon_t = int(monitor["top"])
+    mon_r = mon_l + max(1, int(monitor["width"]))
+    mon_b = mon_t + max(1, int(monitor["height"]))
+
+    x1 = max(mon_l, min(mon_r - 1, int(bbox.x)))
+    y1 = max(mon_t, min(mon_b - 1, int(bbox.y)))
+    x2 = max(x1 + 1, min(mon_r, int(bbox.x) + max(1, int(bbox.width))))
+    y2 = max(y1 + 1, min(mon_b, int(bbox.y) + max(1, int(bbox.height))))
+    return {
+        "left": x1,
+        "top": y1,
+        "width": max(1, x2 - x1),
+        "height": max(1, y2 - y1),
+    }
+
+
 class MssScreenCapture:
     """Fast cross-platform screen capture & in-memory frame differencing via mss + NumPy."""
 
@@ -85,15 +111,11 @@ class MssScreenCapture:
         self, bbox: BBox | None, max_dim: int | None, fmt: str
     ) -> tuple[str, int, int, int, int, float, float]:
         with _open_mss() as sct:
+            mon0 = sct.monitors[0] if getattr(sct, "monitors", None) else None
             if bbox is not None:
-                region = {
-                    "left": int(bbox.x),
-                    "top": int(bbox.y),
-                    "width": max(1, int(bbox.width)),
-                    "height": max(1, int(bbox.height)),
-                }
+                region = _clamp_region(bbox, mon0)
             else:
-                region = sct.monitors[0]
+                region = mon0
             raw = sct.grab(region)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             origin_x = int(region["left"])
@@ -124,15 +146,11 @@ class MssScreenCapture:
         self, bbox: BBox | None, max_dim: int | None
     ) -> tuple[bytes, int, int, int, int, float, float]:
         with _open_mss() as sct:
+            mon0 = sct.monitors[0] if getattr(sct, "monitors", None) else None
             if bbox is not None:
-                region = {
-                    "left": int(bbox.x),
-                    "top": int(bbox.y),
-                    "width": max(1, int(bbox.width)),
-                    "height": max(1, int(bbox.height)),
-                }
+                region = _clamp_region(bbox, mon0)
             else:
-                region = sct.monitors[0]
+                region = mon0
             raw = sct.grab(region)
             img = Image.frombytes("RGBA", raw.size, raw.bgra, "raw", "BGRA")
             origin_x = int(region["left"])

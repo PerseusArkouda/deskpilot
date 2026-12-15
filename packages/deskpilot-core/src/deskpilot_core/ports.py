@@ -121,6 +121,7 @@ class OverlayRenderer(Protocol):
         status_text: str = "",
         safety_mode: SafetyMode = SafetyMode.GUIDE,
         killed: bool = False,
+        audio_level: float = 0.0,
     ) -> None: ...
 
     def set_companion_callbacks(
@@ -131,6 +132,7 @@ class OverlayRenderer(Protocol):
         on_hide_companion: Callable[[], None] | None = None,
         on_clear_annotations: Callable[[], None] | None = None,
         on_toggle_companion: Callable[[], None] | None = None,
+        on_toggle_voice: Callable[[], None] | None = None,
         on_quit_app: Callable[[], None] | None = None,
     ) -> None: ...
 

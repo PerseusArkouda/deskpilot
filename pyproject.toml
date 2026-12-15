@@ -12,6 +12,7 @@ src = [
   "packages/deskpilot-platform/src",
   "packages/deskpilot-perception/src",
   "packages/deskpilot-mcp/src",
+  "packages/deskpilot-voice/src",
   "packages/deskpilot-daemon/src",
   "tests",
 ]

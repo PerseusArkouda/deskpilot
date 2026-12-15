@@ -13,6 +13,7 @@ dependencies = [
     "deskpilot-platform>=0.1.0",
     "deskpilot-perception>=0.1.0",
     "deskpilot-mcp>=0.1.0",
+    "deskpilot-voice>=0.1.0",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "websockets>=13.0",

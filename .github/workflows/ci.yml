@@ -24,7 +24,7 @@ jobs:
       - name: Install workspace packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e packages/deskpilot-core -e packages/deskpilot-platform -e packages/deskpilot-perception -e packages/deskpilot-mcp -e packages/deskpilot-daemon pytest pytest-asyncio
+          python -m pip install -e packages/deskpilot-core -e packages/deskpilot-platform -e packages/deskpilot-perception -e packages/deskpilot-mcp -e packages/deskpilot-voice -e packages/deskpilot-daemon pytest pytest-asyncio
       - name: Run pytest
         run: pytest -v
 

@@ -20,7 +20,7 @@ class MCPBackend(Protocol):
         self,
         mode: PerceptionMode = PerceptionMode.AUTO,
         query: str | None = None,
-        max_elements: int = 50,
+        max_elements: int = 70,
         include_diff: bool = True,
     ) -> dict[str, Any]: ...
 
@@ -95,7 +95,7 @@ class ServiceMCPBackend:
         self,
         mode: PerceptionMode = PerceptionMode.AUTO,
         query: str | None = None,
-        max_elements: int = 50,
+        max_elements: int = 70,
         include_diff: bool = True,
     ) -> dict[str, Any]:
         res = await self._service.inspect_screen(
@@ -232,9 +232,24 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
             "and kill-switch locally and returns a clear status if blocked). Use describe_screen when the user asks "
             "to read visual content, web pages, articles, or YouTube video titles on screen; use control_window "
             "for minimizing/maximizing/focusing/snapping/closing windows; launch_or_open for apps/URLs/files; "
-            "click_target and type_into for 1-step semantic UI actions (use type_into whenever the user wants text entered "
-            "into a chat prompt, editor, or input field — NOT annotate_screen); and get_screen_state, guide_user, or "
+            "click_target and type_into for 1-step semantic UI actions (ALWAYS keep mode='auto' by default — it inspects "
+            "the deterministic OS UI tree including all visible browser tabs + local OCR before VLM fallback, whereas mode='vision' "
+            "skips the UI tree and struggles with small browser tabs; prefer click_target(target='<exact label or tab title>') "
+            "over blind ctrl+tab cycling or guessing tab indices — to switch to an open browser tab call "
+            "click_target(target='<site or tab title>', mode='auto'), and if many tabs are open and one is scrolled out of view use 'Search and manage tabs' or Ctrl+Shift+A; "
+            "use type_into whenever the user wants text entered into a chat prompt, editor, or input field — NOT annotate_screen); and get_screen_state, guide_user, or "
             "annotate_screen to highlight, circle, point with arrows, draw freehand, or place floating visual overlay cards. "
+            "If click_target returns status='offscreen', open the app's tab/search menu (e.g. 'Search and manage tabs' or Ctrl+Shift+A) "
+            "and then type the query directly with type_into(text='...', press_enter=True) (omit target when the popup search box auto-focuses) "
+            "or click an item from 'Revealed controls'. Always inspect 'Revealed controls' in action responses (newly appeared sliders, menus, "
+            "or popups) to complete multi-step adjustments immediately. "
+            "Video/media players and modern web apps auto-hide controls (volume sliders, timelines, hover toolbars) until hovered: "
+            "to reveal them, hover the video/player area with perform_action(action='move', ...) and inspect 'Revealed controls' "
+            "(or click/focus the player and use standard arrow/media keys or scroll). "
+            "When a popup/dropdown opens and 'Revealed controls' lists items with center=[x, y], click the desired item directly by "
+            "coordinates/ID; if typing into a popup filter box, press 'down' then 'enter' (or click the matching item from 'Revealed controls'). "
+            "When typing into a popup search/filter box (browser tab search, command palettes), pressing Enter alone often does not select the first "
+            "filtered result — always press 'down' then 'enter' (or inspect_region around the popup and click the matching result directly). "
             "CRITICAL FOR VISUAL ACCURACY: When highlighting, circling, pointing at, or placing a floating note beside something on screen, "
             "ALWAYS pass target='<exact visible text or UI element description>' (or element_id from get_screen_state) instead of guessing x/y coordinates."
         ),
@@ -244,7 +259,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
     async def get_screen_state(
         mode: str = "auto",
         query: str | None = None,
-        max_elements: int = 50,
+        max_elements: int = 70,
         include_diff: bool = True,
     ) -> dict[str, Any]:
         """Inspect the active window UI tree and screen diff without sending raw video.
@@ -252,7 +267,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
         Args:
             mode: 'auto' (OS tree first, local VLM fallback if sparse/missing), 'tree', 'vision', or 'compare'.
             query: Optional UI element label to search for.
-            max_elements: Maximum compact elements to return (default 50).
+            max_elements: Maximum compact elements to return (default 70).
             include_diff: Include fast in-memory screen diff status.
         """
         return await resolved_backend.get_screen_state(
@@ -264,7 +279,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
 
     @mcp.tool()
     async def find_element(target: str, mode: str = "auto") -> dict[str, Any]:
-        """Locate a specific UI element by name or description using OS tree + local VLM fallback."""
+        """Locate a specific UI element (including browser tabs, toolbar buttons, links, or text) by name or description. Prefer mode='auto' (OS tree + OCR then VLM fallback) over 'vision' for small tabs and text controls."""
         return await resolved_backend.find_element(
             target=target, mode=PerceptionMode(mode.lower())
         )
@@ -299,12 +314,12 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
     async def click_target(
         target: str, action: str = "click", mode: str = "auto"
     ) -> dict[str, Any]:
-        """Find a UI element by label/description and click it in one verified step.
+        """Find a UI element by exact visible label or specific description and click it in one verified step.
 
         Args:
-            target: Visible label or description (e.g. 'Save', 'Settings', 'Search', 'Play').
+            target: Exact visible text, browser tab title, video title, or specific UI label (e.g. 'YouTube', 'Search and manage tabs', 'How I Built an ESP32 Voice Assistant', 'Save'). To switch to an open tab, pass the site/tab title with mode='auto' (or click 'Search and manage tabs' if off-screen). Avoid vague generic phrases like 'the video' when multiple items exist.
             action: 'click', 'double_click', or 'right_click'.
-            mode: 'auto' (OS tree then VLM fallback), 'tree', or 'vision'.
+            mode: 'auto' (recommended default: OS tree + OCR then VLM fallback), 'tree', or 'vision'. Avoid 'vision' for browser tabs or text controls.
         """
         return await resolved_backend.click_target(
             target=target,
@@ -349,6 +364,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
         keys: list[str] | None = None,
         delta_y: int = 0,
         preview_overlay: bool = True,
+        target: str | None = None,
     ) -> dict[str, Any]:
         """Execute a low-level verified OS input action directly. Call this immediately when needed.
 
@@ -363,6 +379,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
             keys: Key names for action='hotkey' (e.g. ['ctrl','s'], ['alt','tab'], ['volume_up'], ['volume_down'], ['volume_mute'], ['media_play_pause']).
             delta_y: Scroll wheel steps when action='scroll' (negative scrolls down).
             preview_overlay: Briefly highlight target on screen before acting.
+            target: Visible label/description to resolve to coordinates when no element_id/x/y is given (e.g. to hover a player).
         """
         req = ActionRequest(
             action=ActionType(action.lower()),
@@ -375,6 +392,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
             keys=keys or [],
             delta_y=delta_y,
             preview_overlay=preview_overlay,
+            target=target,
         )
         return await resolved_backend.perform_action(req)
 
@@ -460,7 +478,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
     async def describe_screen(
         prompt: str = "Describe what is currently visible on the user's screen, including web page content, video titles, text, and interactive controls.",
     ) -> dict[str, Any]:
-        """Capture the active window and ask the local VLM to read/describe its visual content (web pages, YouTube videos, articles, images)."""
+        """Capture the active window and ask the local VLM to read/describe its visual content (web pages, YouTube videos, articles, images), also listing open visible browser tabs on browser windows."""
         return await resolved_backend.describe_screen(prompt=prompt)
 
     @mcp.tool()

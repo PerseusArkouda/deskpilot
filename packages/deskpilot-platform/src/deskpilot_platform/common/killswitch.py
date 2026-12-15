@@ -24,6 +24,8 @@ class GlobalKillSwitchMonitor:
         self._lock = threading.Lock()
         self._guard_active = False
         self._guard_expected: tuple[int, int] | None = None
+        self._guard_path: list[tuple[int, int]] = []
+        self._guard_started_at = 0.0
         self._running = False
 
     def update_thresholds(self, double_esc_window_ms: int, mouse_override_px: int) -> None:
@@ -31,15 +33,45 @@ class GlobalKillSwitchMonitor:
             self._double_esc_window_s = max(0.15, double_esc_window_ms / 1000.0)
             self._mouse_override_px = max(25, mouse_override_px)
 
-    def begin_action_guard(self, expected_x: int | None, expected_y: int | None) -> None:
+    def begin_action_guard(
+        self,
+        expected_x: int | None,
+        expected_y: int | None,
+        start_x: int | None = None,
+        start_y: int | None = None,
+        end_x: int | None = None,
+        end_y: int | None = None,
+    ) -> None:
         with self._lock:
             self._guard_active = expected_x is not None and expected_y is not None
             self._guard_expected = (expected_x, expected_y) if self._guard_active else None
+            path: list[tuple[int, int]] = []
+            if self._guard_active:
+                if start_x is not None and start_y is not None:
+                    path.append((int(start_x), int(start_y)))
+                path.append((int(expected_x), int(expected_y)))  # type: ignore[arg-type]
+                if end_x is not None and end_y is not None:
+                    path.append((int(end_x), int(end_y)))
+            self._guard_path = path
+            self._guard_started_at = time.monotonic()
 
     def end_action_guard(self) -> None:
         with self._lock:
             self._guard_active = False
             self._guard_expected = None
+            self._guard_path = []
+
+    @staticmethod
+    def _dist_to_segment(px: float, py: float, a: tuple[int, int], b: tuple[int, int]) -> float:
+        ax, ay = a
+        bx, by = b
+        dx, dy = bx - ax, by - ay
+        seg_len2 = dx * dx + dy * dy
+        if seg_len2 == 0:
+            return ((px - ax) ** 2 + (py - ay) ** 2) ** 0.5
+        t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len2))
+        cx, cy = ax + t * dx, ay + t * dy
+        return ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5
 
     def _fire(self, reason: str) -> None:
         if self._on_trigger:
@@ -85,9 +117,18 @@ class GlobalKillSwitchMonitor:
             with self._lock:
                 if not self._guard_active or self._guard_expected is None:
                     return
+                if time.monotonic() - self._guard_started_at < 0.12:
+                    return
                 ex, ey = self._guard_expected
                 threshold = self._mouse_override_px
-            if abs(x - ex) > threshold or abs(y - ey) > threshold:
+                path = list(self._guard_path)
+            if len(path) >= 2:
+                deviation = min(
+                    self._dist_to_segment(x, y, path[i], path[i + 1]) for i in range(len(path) - 1)
+                )
+            else:
+                deviation = ((x - ex) ** 2 + (y - ey) ** 2) ** 0.5
+            if deviation > threshold:
                 self.end_action_guard()
                 self._fire("user_mouse_override")
 

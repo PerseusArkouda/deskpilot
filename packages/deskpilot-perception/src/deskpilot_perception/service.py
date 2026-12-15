@@ -67,6 +67,8 @@ class DeskPilotService:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._companion_mood = CompanionMood.IDLE
         self._companion_text = "Ready"
+        self._companion_audio_level = 0.0
+        self._on_voice_toggle_handler: Callable[[], Any] | None = None
         self._idle_reset_task: asyncio.Task[None] | None = None
         self._cache_warmer_task: asyncio.Task[None] | None = None
 
@@ -80,6 +82,7 @@ class DeskPilotService:
             on_hide_companion=self._cb_hide_companion,
             on_clear_annotations=self._cb_clear_annotations,
             on_toggle_companion=self._cb_toggle_companion,
+            on_toggle_voice=self._cb_toggle_voice,
             on_quit_app=self._cb_quit_app,
         )
         await self.platform.startup()
@@ -182,6 +185,17 @@ class DeskPilotService:
             cfg = self.config.companion.model_copy(update={"enabled": not self.config.companion.enabled})
             asyncio.run_coroutine_threadsafe(self.update_companion_config(cfg), self._loop)
 
+    def set_voice_toggle_handler(self, handler: Callable[[], Any] | None) -> None:
+        self._on_voice_toggle_handler = handler
+
+    def _cb_toggle_voice(self) -> None:
+        handler = self._on_voice_toggle_handler
+        if handler is None or not self._loop or not self._loop.is_running():
+            return
+        res = handler()
+        if asyncio.iscoroutine(res):
+            asyncio.run_coroutine_threadsafe(res, self._loop)
+
     def _cb_quit_app(self) -> None:
         try:
             os.kill(os.getpid(), signal.SIGINT)
@@ -201,11 +215,14 @@ class DeskPilotService:
         )
         self._companion_mood = effective_mood
         self._companion_text = effective_text
+        if effective_mood not in {CompanionMood.LISTENING, CompanionMood.SPEAKING}:
+            self._companion_audio_level = 0.0
         self.platform.overlay.set_companion_state(
             mood=effective_mood,
             status_text=effective_text,
             safety_mode=self.safety.mode,
             killed=self.safety.is_killed,
+            audio_level=self._companion_audio_level,
         )
         if self._idle_reset_task and not self._idle_reset_task.done():
             self._idle_reset_task.cancel()
@@ -256,7 +273,21 @@ class DeskPilotService:
             status_text=self._companion_text,
             safety_mode=self.safety.mode,
             killed=self.safety.is_killed,
+            audio_level=self._companion_audio_level,
         )
+
+    def set_voice_companion_state(
+        self,
+        mood: CompanionMood,
+        status_text: str,
+        audio_level: float = 0.0,
+        emit_event: bool = True,
+    ) -> None:
+        self._companion_audio_level = max(0.0, min(1.0, float(audio_level)))
+        self._sync_companion(mood, status_text)
+        if emit_event and self._loop and self._loop.is_running():
+            payload = self.companion_state().model_dump(mode="json")
+            self._loop.create_task(self.events.publish("companion.updated", payload))
 
     async def update_config(self, new_config: DeskPilotConfig) -> DeskPilotConfig:
         self.config = self.config_store.save(new_config)
@@ -428,6 +459,28 @@ class DeskPilotService:
             f"Found {el.id}" if el else "Not found",
             auto_idle_s=2.0,
         )
+        await self._record_audit(
+            category="perception",
+            event="perception.find",
+            status="ok" if el is not None else "warning",
+            window_title=res.window.title,
+            app_name=res.window.app_name,
+            summary=(
+                f"Found '{el.name or el.id}' ({el.source.value}) for '{target}'"
+                if el is not None
+                else f"Target '{target}' not found in '{res.window.title or 'Unknown'}'"
+            ),
+            duration_ms=res.timings.total_ms,
+            details={
+                "target": target,
+                "found": el is not None,
+                "matched_id": el.id if el else None,
+                "matched_source": el.source.value if el else None,
+                "matched_name": el.name if el else None,
+                "bbox": el.bbox.model_dump(mode="json") if el else None,
+                "fallback_reason": res.fallback_reason,
+            },
+        )
         return el, res
 
     async def inspect_region(self, bbox: BBox, prompt: str) -> dict[str, Any]:
@@ -450,23 +503,31 @@ class DeskPilotService:
     async def describe_screen(self, prompt: str) -> dict[str, Any]:
         t0 = time.perf_counter()
         self._sync_companion(CompanionMood.THINKING, "Reading screen...")
-        answer, window = await self.perception.describe_screen(self.config, prompt)
+        answer, window, browser_tabs = await self.perception.describe_screen(self.config, prompt)
         elapsed = (time.perf_counter() - t0) * 1000.0
         self._sync_companion(
             CompanionMood.BLOCKED if window.is_blacklisted else CompanionMood.IDLE,
             "Blocked" if window.is_blacklisted else "Ready",
             auto_idle_s=1.8,
         )
+        tab_note = f" (+{len(browser_tabs)} browser tabs)" if browser_tabs else ""
         await self._record_audit(
             category="perception",
             event="perception.describe",
             status="blocked" if window.is_blacklisted else "ok",
             window_title=window.title,
             app_name=window.app_name,
-            summary=f"VLM screen description in {elapsed:.1f} ms",
+            summary=f"VLM screen description in {elapsed:.1f} ms{tab_note}",
             duration_ms=elapsed,
         )
-        return {"answer": answer, "window": window.model_dump(mode="json"), "elapsed_ms": round(elapsed, 2)}
+        result: dict[str, Any] = {
+            "answer": answer,
+            "window": window.model_dump(mode="json"),
+            "elapsed_ms": round(elapsed, 2),
+        }
+        if browser_tabs:
+            result["browser_tabs"] = browser_tabs
+        return result
 
     async def show_overlay(
         self,
@@ -700,6 +761,17 @@ class DeskPilotService:
             target_bbox = cached.bbox
             tx, ty = cached.bbox.cx, cached.bbox.cy
 
+        if tx is None and ty is None and request.target:
+            found, _ = await self.find_element(target=request.target)
+            if (
+                found is not None
+                and not found.metadata.get("offscreen")
+                and found.bbox.cx >= 0
+                and found.bbox.cy >= 0
+            ):
+                target_bbox = found.bbox
+                tx, ty = found.bbox.cx, found.bbox.cy
+
         allowed, status_code, reason = self.safety.check_action_allowed(window, request.action)
         if not allowed:
             mood = CompanionMood.KILLED if status_code == "killed" else CompanionMood.BLOCKED
@@ -801,7 +873,12 @@ class DeskPilotService:
                 elif request.action == ActionType.TYPE and request.text:
                     self.platform.overlay.show_keycap(KeycapEvent(text=request.text[:40]))
 
-        self.platform.kill_switch.begin_action_guard(tx, ty)
+        try:
+            self.platform.kill_switch.begin_action_guard(
+                tx, ty, end_x=request.to_x, end_y=request.to_y
+            )
+        except TypeError:
+            self.platform.kill_switch.begin_action_guard(tx, ty)
         try:
             await self.platform.input.execute(
                 action=request.action,
@@ -863,6 +940,21 @@ class DeskPilotService:
             verification=verification,
             elapsed_ms=elapsed_ms,
         )
+        if verification is not None and verification.revealed_controls:
+            parts: list[str] = []
+            for ctl in verification.revealed_controls[:8]:
+                if not isinstance(ctl, dict):
+                    continue
+                bits = [str(ctl.get("role") or "control")]
+                if ctl.get("name"):
+                    bits.append(f"'{ctl['name']}'")
+                if ctl.get("value") not in (None, ""):
+                    bits.append(f"value={ctl['value']}")
+                if ctl.get("center") is not None:
+                    bits.append(f"center={ctl['center']}")
+                parts.append(" ".join(bits))
+            if parts:
+                res.message += " Revealed controls: " + "; ".join(parts) + "."
         await self.events.publish("action.executed", res.model_dump(mode="json"))
         await self._record_audit(
             category="action",
@@ -1031,19 +1123,101 @@ class DeskPilotService:
     ) -> ActionResult:
         el, res = await self.find_element(target=target, mode=mode)
         if res.window.is_blacklisted:
+            reason = res.window.blacklist_reason or "Window is blacklisted."
+            await self._record_audit(
+                category="action",
+                event="action.click_target",
+                status="blocked",
+                window_title=res.window.title,
+                app_name=res.window.app_name,
+                summary=f"Blocked click_target '{target}': {reason}",
+                details={"target": target, "action": action.value},
+            )
             return ActionResult(
                 ok=False,
                 status="blocked",
-                message=res.window.blacklist_reason or "Window is blacklisted.",
+                message=reason,
                 action=action,
                 window=res.window,
             )
         if el is None:
+            samples: list[str] = []
+            for item in res.elements:
+                label = item.name.strip()
+                if label and label not in samples:
+                    samples.append(label)
+                    if len(samples) >= 5:
+                        break
+            win_label = res.window.title or res.window.app_name or "active window"
+            sample_hint = f" Visible examples: {', '.join(samples)}." if samples else ""
+            ranked = self.perception.rank_candidates(res, target, limit=6)
+            cands = [el for sc, el in ranked if sc > 0.0]
+            if not cands:
+                cands = [
+                    el for el in (list(res.elements) + list(res.vlm_elements)) if el.name.strip()
+                ][:6]
+            cand_hint = ""
+            if cands:
+                cand_hint = " Candidates: " + "; ".join(
+                    f"[id={c.id} role={c.role} name='{c.name.strip()[:40]}' center=({c.bbox.cx},{c.bbox.cy})]"
+                    for c in cands
+                ) + ". Retry with element_id."
+            msg = f"Could not find UI element '{target}' in '{win_label}'.{sample_hint}{cand_hint}"
+            await self._record_audit(
+                category="action",
+                event="action.click_target",
+                status="warning",
+                window_title=res.window.title,
+                app_name=res.window.app_name,
+                summary=f"Target '{target}' not found in '{win_label}'",
+                details={
+                    "target": target,
+                    "action": action.value,
+                    "samples": samples,
+                    "fallback_reason": res.fallback_reason,
+                },
+            )
             return ActionResult(
                 ok=False,
                 status="not_found",
-                message=f"Could not find UI element '{target}' on screen.",
+                message=msg,
                 action=action,
+                window=res.window,
+            )
+        wb = res.window.bbox
+        offscreen = (
+            bool(el.metadata.get("offscreen"))
+            or el.bbox.cx < 0
+            or el.bbox.cy < 0
+            or (wb is not None and (el.bbox.cx < wb.x or el.bbox.cx > wb.x2))
+        )
+        if offscreen:
+            await self._record_audit(
+                category="action",
+                event="action.click_target",
+                status="warning",
+                window_title=res.window.title,
+                app_name=res.window.app_name,
+                summary=f"Target '{target}' is offscreen at ({el.bbox.cx}, {el.bbox.cy})",
+                details={
+                    "target": target,
+                    "action": action.value,
+                    "element_id": el.id,
+                    "center": [el.bbox.cx, el.bbox.cy],
+                },
+            )
+            return ActionResult(
+                ok=False,
+                status="offscreen",
+                message=(
+                    f"Element '{el.name or target}' was found in the UI tree at offscreen "
+                    f"position ({el.bbox.cx}, {el.bbox.cy}) outside the visible viewport. "
+                    "Scroll its strip/container or use a search/list button to bring it into "
+                    "view before clicking."
+                ),
+                action=action,
+                target_x=el.bbox.cx,
+                target_y=el.bbox.cy,
                 window=res.window,
             )
         return await self.execute_action(

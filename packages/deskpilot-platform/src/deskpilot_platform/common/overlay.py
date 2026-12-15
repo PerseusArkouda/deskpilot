@@ -26,8 +26,10 @@ _CHROMA_COLORREF = 0x00FF00FF  # BGR COLORREF for pure magenta (#ff00ff)
 
 _MOOD_PALETTE: dict[CompanionMood, dict[str, str]] = {
     CompanionMood.IDLE: {"ring": "#10b981", "core": "#0f172a", "eye": "#34d399", "badge": "#10b981"},
+    CompanionMood.LISTENING: {"ring": "#22d3ee", "core": "#083344", "eye": "#67e8f9", "badge": "#22d3ee"},
     CompanionMood.SCANNING: {"ring": "#06b6d4", "core": "#082f49", "eye": "#67e8f9", "badge": "#06b6d4"},
     CompanionMood.THINKING: {"ring": "#a855f7", "core": "#2e1065", "eye": "#d8b4fe", "badge": "#a855f7"},
+    CompanionMood.SPEAKING: {"ring": "#c084fc", "core": "#2e1065", "eye": "#e9d5ff", "badge": "#c084fc"},
     CompanionMood.GUIDING: {"ring": "#10b981", "core": "#064e3b", "eye": "#a7f3d0", "badge": "#10b981"},
     CompanionMood.ACTING: {"ring": "#38bdf8", "core": "#0c4a6e", "eye": "#bae6fd", "badge": "#38bdf8"},
     CompanionMood.BLOCKED: {"ring": "#f59e0b", "core": "#451a03", "eye": "#fcd34d", "badge": "#f59e0b"},
@@ -47,6 +49,7 @@ class NoopOverlayService:
         self.companion_text = "Ready"
         self.safety_mode = SafetyMode.GUIDE
         self.killed = False
+        self.audio_level = 0.0
 
     def start(self) -> None:
         return None
@@ -81,12 +84,14 @@ class NoopOverlayService:
         status_text: str = "",
         safety_mode: SafetyMode = SafetyMode.GUIDE,
         killed: bool = False,
+        audio_level: float = 0.0,
     ) -> None:
         self.companion_mood = mood
         if status_text:
             self.companion_text = status_text
         self.safety_mode = safety_mode
         self.killed = killed
+        self.audio_level = max(0.0, min(1.0, float(audio_level)))
 
     def set_companion_callbacks(
         self,
@@ -96,6 +101,7 @@ class NoopOverlayService:
         on_hide_companion: Callable[[], None] | None = None,
         on_clear_annotations: Callable[[], None] | None = None,
         on_toggle_companion: Callable[[], None] | None = None,
+        on_toggle_voice: Callable[[], None] | None = None,
         on_quit_app: Callable[[], None] | None = None,
     ) -> None:
         return None
@@ -170,6 +176,7 @@ class TkOverlayService:
         self._on_open_dashboard: Callable[[], None] | None = None
         self._on_hide_companion: Callable[[], None] | None = None
         self._on_clear_annotations: Callable[[], None] | None = None
+        self._on_toggle_voice: Callable[[], None] | None = None
 
     def set_companion_callbacks(
         self,
@@ -179,6 +186,7 @@ class TkOverlayService:
         on_hide_companion: Callable[[], None] | None = None,
         on_clear_annotations: Callable[[], None] | None = None,
         on_toggle_companion: Callable[[], None] | None = None,
+        on_toggle_voice: Callable[[], None] | None = None,
         on_quit_app: Callable[[], None] | None = None,
     ) -> None:
         self._on_toggle_mode = on_toggle_mode
@@ -186,6 +194,7 @@ class TkOverlayService:
         self._on_open_dashboard = on_open_dashboard
         self._on_hide_companion = on_hide_companion
         self._on_clear_annotations = on_clear_annotations
+        self._on_toggle_voice = on_toggle_voice
 
     def start(self) -> None:
         if self._running or os.environ.get("DESKPILOT_HEADLESS") == "1":
@@ -244,6 +253,7 @@ class TkOverlayService:
         status_text: str = "",
         safety_mode: SafetyMode = SafetyMode.GUIDE,
         killed: bool = False,
+        audio_level: float = 0.0,
     ) -> None:
         self._mood = mood
         if status_text:

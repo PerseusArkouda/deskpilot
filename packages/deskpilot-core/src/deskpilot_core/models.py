@@ -34,12 +34,23 @@ class SafetyMode(str, Enum):
 
 class CompanionMood(str, Enum):
     IDLE = "idle"
+    LISTENING = "listening"
     SCANNING = "scanning"
     THINKING = "thinking"
+    SPEAKING = "speaking"
     GUIDING = "guiding"
     ACTING = "acting"
     BLOCKED = "blocked"
     KILLED = "killed"
+
+
+class VoiceState(str, Enum):
+    OFF = "off"
+    IDLE = "idle"
+    LISTENING = "listening"
+    THINKING = "thinking"
+    SPEAKING = "speaking"
+    ERROR = "error"
 
 
 class ActionType(str, Enum):
@@ -152,6 +163,38 @@ class WindowContext(BaseModel):
     blacklist_reason: str | None = None
 
 
+_BROWSER_APP_NAMES: frozenset[str] = frozenset(
+    {
+        "firefox.exe",
+        "chrome.exe",
+        "msedge.exe",
+        "brave.exe",
+        "opera.exe",
+        "vivaldi.exe",
+        "arc.exe",
+        "firefox",
+        "google chrome",
+        "microsoft edge",
+        "safari",
+        "brave browser",
+        "chromium",
+    }
+)
+
+
+def is_browser_tab_element(el: UIElement, window: WindowContext) -> bool:
+    """Return True if a UIElement represents a top-level browser tab rather than in-page ARIA tabs."""
+    if el.role != "TabItem" or not el.name.strip():
+        return False
+    if el.metadata.get("browser_tab"):
+        return True
+    if window.app_name.lower() not in _BROWSER_APP_NAMES:
+        return False
+    if window.bbox is None:
+        return True
+    return el.bbox.y <= window.bbox.y + 95
+
+
 class WindowInfo(BaseModel):
     """Summary of an open desktop window."""
 
@@ -225,7 +268,12 @@ class PerceptionResult(BaseModel):
 
     def to_compact_mcp_dict(self) -> dict[str, Any]:
         """Return a token-efficient summary payload for MCP callers."""
-        return {
+        browser_tabs = [
+            {"id": el.id, "name": el.name.strip()[:60]}
+            for el in self.elements
+            if is_browser_tab_element(el, self.window)
+        ]
+        payload: dict[str, Any] = {
             "window": {
                 "title": self.window.title,
                 "app": self.window.app_name,
@@ -243,28 +291,35 @@ class PerceptionResult(BaseModel):
                     else None
                 ),
             },
-            "mode_used": self.mode_used.value,
-            "fallback_triggered": self.fallback_triggered,
-            "fallback_reason": self.fallback_reason,
-            "diff": (
-                {
-                    "changed": self.diff.changed,
-                    "diff_ratio": round(self.diff.diff_ratio, 4),
-                    "screen": [self.diff.screen_width, self.diff.screen_height],
-                }
-                if self.diff
-                else None
-            ),
-            "timings_ms": {
-                "tree": round(self.timings.tree_ms, 2),
-                "ocr": round(self.timings.ocr_ms, 2),
-                "diff": round(self.timings.diff_ms, 2),
-                "vlm": round(self.timings.vlm_ms, 2),
-                "total": round(self.timings.total_ms, 2),
-            },
-            "element_count": len(self.elements),
-            "elements": [el.to_compact_dict() for el in self.elements],
         }
+        if browser_tabs:
+            payload["browser_tabs"] = browser_tabs
+        payload.update(
+            {
+                "mode_used": self.mode_used.value,
+                "fallback_triggered": self.fallback_triggered,
+                "fallback_reason": self.fallback_reason,
+                "diff": (
+                    {
+                        "changed": self.diff.changed,
+                        "diff_ratio": round(self.diff.diff_ratio, 4),
+                        "screen": [self.diff.screen_width, self.diff.screen_height],
+                    }
+                    if self.diff
+                    else None
+                ),
+                "timings_ms": {
+                    "tree": round(self.timings.tree_ms, 2),
+                    "ocr": round(self.timings.ocr_ms, 2),
+                    "diff": round(self.timings.diff_ms, 2),
+                    "vlm": round(self.timings.vlm_ms, 2),
+                    "total": round(self.timings.total_ms, 2),
+                },
+                "element_count": len(self.elements),
+                "elements": [el.to_compact_dict() for el in self.elements],
+            }
+        )
+        return payload
 
 
 class OverlayAnnotation(BaseModel):
@@ -313,6 +368,31 @@ class CompanionState(BaseModel):
     status_text: str = "Ready"
     safety_mode: SafetyMode = SafetyMode.GUIDE
     killed: bool = False
+    audio_level: float = 0.0
+
+
+class VoiceTranscriptItem(BaseModel):
+    """Single message or tool event emitted by the Voice Companion."""
+
+    id: str = Field(default_factory=lambda: f"vt_{uuid.uuid4().hex[:8]}")
+    role: str = "assistant"  # user | assistant | tool | system
+    text: str
+    timestamp: datetime = Field(default_factory=utc_now)
+    backend: str = ""
+
+
+class VoiceStatus(BaseModel):
+    """Current live status snapshot of the Voice Companion subsystem."""
+
+    enabled: bool = False
+    running: bool = False
+    state: VoiceState = VoiceState.OFF
+    backend: str = "gemini_live"
+    activation_mode: str = "push_to_talk"
+    audio_level: float = 0.0
+    ptt_active: bool = False
+    error: str | None = None
+    transcript: list[VoiceTranscriptItem] = Field(default_factory=list)
 
 
 class ActionRequest(BaseModel):
@@ -329,6 +409,7 @@ class ActionRequest(BaseModel):
     delta_y: int = 0
     preview_overlay: bool = True
     label: str = ""
+    target: str | None = None
 
 
 class ActionVerification(BaseModel):
@@ -342,6 +423,7 @@ class ActionVerification(BaseModel):
     pre_window_title: str = ""
     post_window_title: str = ""
     verify_ms: float = 0.0
+    revealed_controls: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ActionResult(BaseModel):

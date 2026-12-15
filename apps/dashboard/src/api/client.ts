@@ -14,6 +14,8 @@ import type {
   SafetyMode,
   SafetySnapshot,
   VLMTestResult,
+  VoiceCapabilities,
+  VoiceStatus,
 } from "../types/deskpilot";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -142,6 +144,35 @@ export const api = {
   getAudit: (limit = 150) => request<{ entries: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`),
   clearAudit: () => request<{ cleared: boolean }>("/api/v1/audit", { method: "DELETE" }),
   getMcpSnippets: () => request<{ snippets: Record<string, McpSnippet> }>("/api/v1/mcp/snippets"),
+  getVoiceStatus: () => request<VoiceStatus>("/api/v1/voice/status"),
+  getVoiceCapabilities: (refresh = false) =>
+    request<VoiceCapabilities>(
+      refresh ? "/api/v1/voice/capabilities?refresh=true" : "/api/v1/voice/capabilities"
+    ),
+  startVoice: () => request<VoiceStatus>("/api/v1/voice/start", { method: "POST" }),
+  stopVoice: () => request<VoiceStatus>("/api/v1/voice/stop", { method: "POST" }),
+  setVoicePtt: (active: boolean) =>
+    request<VoiceStatus>("/api/v1/voice/ptt", {
+      method: "POST",
+      body: JSON.stringify({ active }),
+    }),
+  toggleVoice: () => request<VoiceStatus>("/api/v1/voice/toggle", { method: "POST" }),
+  sendVoiceText: (text: string) =>
+    request<VoiceStatus>("/api/v1/voice/text", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  interruptVoice: () => request<VoiceStatus>("/api/v1/voice/interrupt", { method: "POST" }),
+  testVoiceAudio: () =>
+    request<{ ok: boolean; chime_played: boolean; inputs: number; outputs: number }>(
+      "/api/v1/voice/test-audio",
+      { method: "POST" }
+    ),
+  openCliLogin: (provider: string) =>
+    request<{ ok: boolean; provider: string; message: string }>("/api/v1/voice/cli-login", {
+      method: "POST",
+      body: JSON.stringify({ provider }),
+    }),
 };
 
 export function createEventSocket(onEvent: (ev: { type: string; payload: Record<string, unknown> }) => void): WebSocket {

@@ -40,6 +40,7 @@ from deskpilot_perception.service import DeskPilotService
 from deskpilot_perception.vlm.presets import GROUNDING_TEMPLATES, PROVIDER_PRESETS
 from deskpilot_platform.registry import create_platform_adapter
 from deskpilot_daemon.snippets import build_mcp_snippets
+from deskpilot_voice.manager import VoiceManager
 
 
 class InspectRequest(BaseModel):
@@ -141,6 +142,18 @@ class ClipboardRequest(BaseModel):
     text: str | None = None
 
 
+class VoicePttRequest(BaseModel):
+    active: bool
+
+
+class VoiceTextRequest(BaseModel):
+    text: str
+
+
+class VoiceCliLoginRequest(BaseModel):
+    provider: str
+
+
 def _resolve_dashboard_dir() -> Path | None:
     env_dir = os.environ.get("DESKPILOT_DASHBOARD_DIR")
     if env_dir:
@@ -176,6 +189,7 @@ def create_app(
     platform_name: str = "auto",
     enable_overlay: bool = True,
     enable_companion: bool | None = None,
+    voice_manager: VoiceManager | None = None,
 ) -> FastAPI:
     """Create the DeskPilot FastAPI application with REST, WebSocket, MCP, and Dashboard SPA."""
     cfg_store = config_store or ConfigStore()
@@ -213,6 +227,8 @@ def create_app(
     allowed_hosts = list(dict.fromkeys(allowed_hosts))
 
     mcp_server = create_mcp_server(dp_service)
+    v_mgr = voice_manager or VoiceManager(dp_service)
+    dp_service.set_voice_toggle_handler(v_mgr.toggle_listening)
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/mcp",
         stateless_http=daemon_cfg.mcp_stateless,
@@ -225,8 +241,14 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await dp_service.start()
+        if dp_service.config.voice.enabled:
+            try:
+                await v_mgr.start()
+            except Exception:
+                pass
         async with mcp_server.session_manager.run():
             yield
+        await v_mgr.stop()
         await dp_service.stop()
 
     app = FastAPI(
@@ -260,15 +282,17 @@ def create_app(
         return await call_next(request)
     app.state.service = dp_service
     app.state.mcp_server = mcp_server
+    app.state.voice_manager = v_mgr
 
     @app.get("/api/v1/health")
     async def health() -> dict[str, Any]:
         return {
             "status": "ok",
-            "version": "0.1.0",
+            "version": "0.2.0",
             "capabilities": dp_service.capabilities().model_dump(mode="json"),
             "safety": dp_service.safety.snapshot(),
             "companion": dp_service.companion_state().model_dump(mode="json"),
+            "voice": v_mgr.status().model_dump(mode="json"),
         }
 
     @app.get("/api/v1/config")
@@ -278,6 +302,7 @@ def create_app(
     @app.put("/api/v1/config")
     async def put_config(payload: DeskPilotConfig) -> dict[str, Any]:
         saved = await dp_service.update_config(payload)
+        await v_mgr.update_config(saved)
         return saved.model_dump(mode="json")
 
     @app.get("/api/v1/vlm/presets")
@@ -599,6 +624,64 @@ def create_app(
             )
         }
 
+    @app.get("/api/v1/voice/status")
+    async def voice_status() -> dict[str, Any]:
+        return v_mgr.status().model_dump(mode="json")
+
+    @app.get("/api/v1/voice/capabilities")
+    async def voice_capabilities(refresh: bool = False) -> dict[str, Any]:
+        return v_mgr.capabilities(force_refresh=refresh)
+
+    @app.post("/api/v1/voice/start")
+    async def voice_start() -> dict[str, Any]:
+        try:
+            st = await v_mgr.start()
+            return st.model_dump(mode="json")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/v1/voice/stop")
+    async def voice_stop() -> dict[str, Any]:
+        st = await v_mgr.stop()
+        return st.model_dump(mode="json")
+
+    @app.post("/api/v1/voice/ptt")
+    async def voice_ptt(req: VoicePttRequest) -> dict[str, Any]:
+        try:
+            st = await v_mgr.set_ptt(req.active)
+            return st.model_dump(mode="json")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/v1/voice/toggle")
+    async def voice_toggle() -> dict[str, Any]:
+        st = await v_mgr.toggle_listening()
+        return st.model_dump(mode="json")
+
+    @app.post("/api/v1/voice/text")
+    async def voice_text(req: VoiceTextRequest) -> dict[str, Any]:
+        try:
+            st = await v_mgr.send_text(req.text)
+            return st.model_dump(mode="json")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/v1/voice/interrupt")
+    async def voice_interrupt() -> dict[str, Any]:
+        st = await v_mgr.interrupt()
+        return st.model_dump(mode="json")
+
+    @app.post("/api/v1/voice/test-audio")
+    async def voice_test_audio() -> dict[str, Any]:
+        return await v_mgr.test_audio()
+
+    @app.post("/api/v1/voice/cli-login")
+    async def voice_cli_login(req: VoiceCliLoginRequest) -> dict[str, Any]:
+        res = v_mgr.open_cli_login(req.provider)
+        if not res["ok"]:
+            raise HTTPException(status_code=400, detail=res["message"])
+        return res
+
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket) -> None:
         await websocket.accept()
@@ -610,6 +693,7 @@ def create_app(
                     "payload": {
                         "safety": dp_service.safety.snapshot(),
                         "companion": dp_service.companion_state().model_dump(mode="json"),
+                        "voice": v_mgr.status().model_dump(mode="json"),
                     },
                 }
             )

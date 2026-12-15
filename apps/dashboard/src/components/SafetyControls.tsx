@@ -1,6 +1,20 @@
-import { useEffect, useState, type ChangeEvent } from "react";
-import { Bot, Eye, Lock, MousePointer, PenTool, Plus, Shield, Sparkles, Trash2, Upload, Zap } from "lucide-react";
+import { useEffect, useId, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  Bot,
+  ChevronDown,
+  ChevronUp,
+  Lock,
+  MousePointer,
+  PenTool,
+  Plus,
+  Shield,
+  Sparkles,
+  Trash2,
+  Upload,
+  Zap,
+} from "lucide-react";
 import { api } from "../api/client";
+import { useAccessibility } from "../contexts/AccessibilityContext";
 import type {
   CompanionConfig,
   CompanionCorner,
@@ -10,36 +24,40 @@ import type {
   SafetyMode,
 } from "../types/deskpilot";
 
-const THEME_SWATCHES: { id: CompanionTheme; label: string; dot: string }[] = [
-  { id: "cyan", label: "Cyan", dot: "bg-cyan-400" },
-  { id: "violet", label: "Violet", dot: "bg-violet-400" },
-  { id: "emerald", label: "Emerald", dot: "bg-emerald-400" },
-  { id: "amber", label: "Amber", dot: "bg-amber-400" },
-  { id: "rose", label: "Rose", dot: "bg-rose-400" },
-];
-
 interface SafetyControlsProps {
   config: DeskPilotConfig;
   onConfigSaved: (cfg: DeskPilotConfig) => void;
   onModeChange: (mode: SafetyMode) => void;
 }
 
-const PRESET_PACKS: Record<string, { apps: string[]; patterns: string[] }> = {
-  "Password Managers": {
+const PRESET_PACKS: {
+  id: "passwords" | "banking" | "private";
+  apps: string[];
+  patterns: string[];
+}[] = [
+  {
+    id: "passwords",
     apps: ["1password", "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "credentialui"],
     patterns: ["(?i)password", "(?i)1password", "(?i)bitwarden"],
   },
-  "Banking & Finance": {
+  {
+    id: "banking",
     apps: [],
     patterns: ["(?i)bank(ing)?", "(?i)wallet|seed phrase", "(?i)revolut|paypal|stripe"],
   },
-  "Private Browsing": {
+  {
+    id: "private",
     apps: [],
     patterns: ["(?i)private browsing", "(?i)incognito", "(?i)inprivate"],
   },
-};
+];
 
-export function SafetyControls({ config, onConfigSaved, onModeChange }: SafetyControlsProps) {
+export function SafetyControls({
+  config,
+  onConfigSaved,
+  onModeChange,
+}: SafetyControlsProps) {
+  const { t } = useAccessibility();
   const [apps, setApps] = useState<string[]>(config.safety.blacklist_apps);
   const [patterns, setPatterns] = useState<string[]>(config.safety.blacklist_title_patterns);
   const [newApp, setNewApp] = useState("");
@@ -48,7 +66,9 @@ export function SafetyControls({ config, onConfigSaved, onModeChange }: SafetyCo
   const [companionName, setCompanionName] = useState(config.companion.label);
   const [escWindow, setEscWindow] = useState(config.safety.double_esc_window_ms);
   const [mousePx, setMousePx] = useState(config.safety.mouse_override_px);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
+  const colorGroupId = useId();
 
   useEffect(() => {
     setApps(config.safety.blacklist_apps);
@@ -59,31 +79,60 @@ export function SafetyControls({ config, onConfigSaved, onModeChange }: SafetyCo
     setMousePx(config.safety.mouse_override_px);
   }, [config]);
 
+  const themeSwatches: { id: CompanionTheme; label: string; dot: string }[] = [
+    { id: "cyan", label: t("colorCyan"), dot: "bg-cyan-500" },
+    { id: "violet", label: t("colorViolet"), dot: "bg-violet-500" },
+    { id: "emerald", label: t("colorEmerald"), dot: "bg-emerald-500" },
+    { id: "amber", label: t("colorAmber"), dot: "bg-amber-500" },
+    { id: "rose", label: t("colorRose"), dot: "bg-rose-500" },
+  ];
+
+  const moodOptions: { id: CompanionMood; label: string }[] = [
+    { id: "idle", label: t("moodIdle") },
+    { id: "scanning", label: t("moodScanning") },
+    { id: "thinking", label: t("moodThinking") },
+    { id: "guiding", label: t("moodGuiding") },
+    { id: "acting", label: t("moodActing") },
+    { id: "blocked", label: t("moodBlocked") },
+  ];
+
+  const showSuccess = (text: string) => setNotice({ text, isError: false });
+  const showError = (err: unknown) =>
+    setNotice({ text: err instanceof Error ? err.message : String(err), isError: true });
+
   const saveBlacklistAndThresholds = async (nextApps = apps, nextPatterns = patterns) => {
-    const updated: DeskPilotConfig = {
-      ...config,
-      safety: {
-        ...config.safety,
-        blacklist_apps: nextApps,
-        blacklist_title_patterns: nextPatterns,
-        double_esc_window_ms: escWindow,
-        mouse_override_px: mousePx,
-      },
-    };
-    const saved = await api.saveConfig(updated);
-    onConfigSaved(saved);
-    setNotice("Safety rules saved.");
+    try {
+      const updated: DeskPilotConfig = {
+        ...config,
+        safety: {
+          ...config.safety,
+          blacklist_apps: nextApps,
+          blacklist_title_patterns: nextPatterns,
+          double_esc_window_ms: escWindow,
+          mouse_override_px: mousePx,
+        },
+      };
+      const saved = await api.saveConfig(updated);
+      onConfigSaved(saved);
+      showSuccess(t("settingsSaved"));
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const saveCompanion = async (next: CompanionConfig) => {
     setCompanion(next);
-    await api.updateCompanionConfig(next);
-    onConfigSaved({ ...config, companion: next });
-    setNotice("Companion settings updated.");
+    try {
+      await api.updateCompanionConfig(next);
+      onConfigSaved({ ...config, companion: next });
+      showSuccess(t("settingsSaved"));
+    } catch (err) {
+      showError(err);
+    }
   };
 
-  const applyPresetPack = async (packName: string) => {
-    const pack = PRESET_PACKS[packName];
+  const applyPresetPack = async (packId: "passwords" | "banking" | "private") => {
+    const pack = PRESET_PACKS.find((p) => p.id === packId);
     if (!pack) return;
     const mergedApps = Array.from(new Set([...apps, ...pack.apps]));
     const mergedPatterns = Array.from(new Set([...patterns, ...pack.patterns]));
@@ -93,427 +142,454 @@ export function SafetyControls({ config, onConfigSaved, onModeChange }: SafetyCo
   };
 
   const testOverlay = async () => {
-    await api.showOverlay({
-      label: "DeskPilot Overlay Active!",
-      x: 180,
-      y: 140,
-      width: 260,
-      height: 70,
-      style: "arrow",
-      color: "#10b981",
-      duration_ms: 4000,
-    });
-    setNotice("Sent test highlight to screen overlay.");
+    try {
+      await api.showOverlay({
+        label: t("overlayDemoLabel"),
+        x: 180,
+        y: 140,
+        width: 260,
+        height: 70,
+        style: "arrow",
+        color: "#10b981",
+        duration_ms: 4000,
+      });
+      showSuccess(t("safetyTestHighlight"));
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const testWhiteboard = async () => {
-    await api.annotateScreen({
-      coord_space: "norm1000",
-      clear_existing: true,
-      items: [
-        { style: "spotlight", x: 350, y: 220, width: 300, height: 150, label: "Spotlight Target", color: "#22d3ee", duration_ms: 5500 },
-        { style: "circle", x: 210, y: 420, width: 120, height: 120, label: "Circled Area", color: "#f59e0b", duration_ms: 5500 },
-        { style: "highlight", x: 160, y: 600, width: 280, height: 42, label: "Highlighter", color: "#fde047", duration_ms: 5500 },
-        { style: "arrow", x: 500, y: 295, arrow_from: [700, 440], label: "Look here", color: "#34d399", duration_ms: 5500 },
-        { style: "note", x: 660, y: 450, title: companion.label || "DeskPilot", label: "AR Whiteboard active — floating note & drawings work over any window!", color: "#a855f7", duration_ms: 5500 },
-      ],
-    });
-    setNotice("Rendered AR Whiteboard showcase on screen.");
+    try {
+      await api.annotateScreen({
+        coord_space: "norm1000",
+        clear_existing: true,
+        items: [
+          { style: "spotlight", x: 350, y: 220, width: 300, height: 150, label: t("overlayDemoSpotlight"), color: "#22d3ee", duration_ms: 5500 },
+          { style: "circle", x: 210, y: 420, width: 120, height: 120, label: t("overlayDemoCircle"), color: "#f59e0b", duration_ms: 5500 },
+          { style: "highlight", x: 160, y: 600, width: 280, height: 42, label: t("overlayDemoHighlight"), color: "#fde047", duration_ms: 5500 },
+          { style: "arrow", x: 500, y: 295, arrow_from: [700, 440], label: t("overlayDemoArrow"), color: "#34d399", duration_ms: 5500 },
+          { style: "note", x: 660, y: 450, title: companion.label || t("appName"), label: t("overlayDemoNote"), color: "#a855f7", duration_ms: 5500 },
+        ],
+      });
+      showSuccess(t("testWhiteboard"));
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const testCursorDemo = async () => {
-    await api.demoCursor();
-    setNotice("Triggered Ghost Cursor & Keycap HUD demo.");
+    try {
+      await api.demoCursor();
+      showSuccess(t("testGhostCursor"));
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const handleAvatarUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = async () => {
       const result = typeof reader.result === "string" ? reader.result : "";
       if (!result) return;
-      const res = await api.uploadCompanionAvatar(file.name, result);
-      setCompanion(res.config);
-      onConfigSaved({ ...config, companion: res.config });
-      setNotice("Updated custom Companion avatar image.");
+      try {
+        const res = await api.uploadCompanionAvatar(file.name, result);
+        setCompanion(res.config);
+        onConfigSaved({ ...config, companion: res.config });
+        showSuccess(t("settingsSaved"));
+      } catch (err) {
+        showError(err);
+      } finally {
+        input.value = "";
+      }
     };
     reader.readAsDataURL(file);
   };
 
   const handleAvatarClear = async () => {
-    const res = await api.clearCompanionAvatar();
-    setCompanion(res.config);
-    onConfigSaved({ ...config, companion: res.config });
-    setNotice("Restored procedural Glass Orb.");
+    try {
+      const res = await api.clearCompanionAvatar();
+      setCompanion(res.config);
+      onConfigSaved({ ...config, companion: res.config });
+      showSuccess(t("settingsSaved"));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleAddApp = (e: FormEvent) => {
+    e.preventDefault();
+    if (!newApp.trim()) return;
+    const next = Array.from(new Set([...apps, newApp.trim()]));
+    setApps(next);
+    setNewApp("");
+    void saveBlacklistAndThresholds(next, patterns);
+  };
+
+  const handleAddPattern = (e: FormEvent) => {
+    e.preventDefault();
+    if (!newPattern.trim()) return;
+    const next = Array.from(new Set([...patterns, newPattern.trim()]));
+    setPatterns(next);
+    setNewPattern("");
+    void saveBlacklistAndThresholds(apps, next);
   };
 
   return (
-    <div className="space-y-4">
-      {/* Mode Cards */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <button
-          onClick={() => onModeChange("guide")}
-          className={`rounded-xl border p-4 text-left transition cursor-pointer ${
-            config.safety.mode === "guide"
-              ? "border-emerald-500/60 bg-emerald-500/10"
-              : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
+    <div className="space-y-6">
+      <h1 className="font-display text-3xl font-bold text-[var(--text-primary)]">
+        {t("tabSafety")}
+      </h1>
+
+      {notice && (
+        <div
+          role={notice.isError ? "alert" : "status"}
+          aria-live={notice.isError ? "assertive" : "polite"}
+          className={`rounded-none border border-l-4 px-4 py-3 text-sm font-semibold ${
+            notice.isError
+              ? "border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-text)]"
+              : "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
           }`}
         >
-          <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
-            <Shield className="h-4 w-4" />
-            Guide Mode (Overlay Only — Safest)
-          </div>
-          <p className="mt-1.5 text-xs text-slate-300">
-            External LLMs can inspect non-blacklisted UI trees and draw visual highlights/arrows on screen,
-            while all autonomous mouse and keyboard execution is strictly blocked.
-          </p>
-        </button>
+          {notice.text}
+        </div>
+      )}
 
-        <button
-          onClick={() => onModeChange("act")}
-          className={`rounded-xl border p-4 text-left transition cursor-pointer ${
-            config.safety.mode === "act"
-              ? "border-sky-500/60 bg-sky-500/10"
-              : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
-          }`}
+      {/* Control Mode */}
+      <section aria-labelledby="safety-mode-heading" className="dp-surface rounded-none p-5 sm:p-6">
+        <h2
+          id="safety-mode-heading"
+          className="font-display border-b border-[var(--border-subtle)] pb-2.5 text-xl font-bold text-[var(--text-primary)]"
         >
-          <div className="flex items-center gap-2 text-sm font-semibold text-sky-300">
-            <Zap className="h-4 w-4" />
-            Act Mode (Verified Autonomous Control)
-          </div>
-          <p className="mt-1.5 text-xs text-slate-300">
-            Permits verified mouse/keyboard actions with pre-action preview, post-action diff verification,
-            double-Esc / Ctrl+Alt+K kill-switch, and user mouse-override guard.
-          </p>
-        </button>
-      </div>
-
-      {/* Ambient Companion Pet Studio + Overlay Tester */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-sm font-medium text-white">
-              <Bot className="h-4 w-4 text-cyan-400" />
-              Ambient Desktop Companion ("Pet")
+          {t("safetySectionTitle")}
+        </h2>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <button
+            type="button"
+            aria-pressed={config.safety.mode === "guide"}
+            onClick={() => onModeChange("guide")}
+            className={`rounded-none border p-4 text-left transition cursor-pointer ${
+              config.safety.mode === "guide"
+                ? "border-[var(--accent)] border-l-4 bg-[var(--accent-soft)]"
+                : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+            }`}
+          >
+            <div className="flex items-center gap-2 text-base font-bold text-[var(--text-primary)]">
+              <Shield className="h-5 w-5 text-[var(--accent)]" aria-hidden="true" />
+              {t("modeGuide")}
             </div>
-            <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={companion.enabled}
-                onChange={(e) => void saveCompanion({ ...companion, enabled: e.target.checked })}
-                className="accent-cyan-400"
-              />
-              Visible on Desktop
-            </label>
-          </div>
-          <p className="text-xs text-slate-400">
-            A subtle, always-on-top draggable desktop orb that reacts live to daemon activity. Drag to move,
-            double-click for Emergency Stop, right-click for quick menu.
-          </p>
+            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">{t("modeGuideDesc")}</p>
+          </button>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-xs text-slate-300">
-              Companion Name
-              <div className="mt-1 flex gap-1.5">
-                <input
-                  value={companionName}
-                  maxLength={24}
-                  onChange={(e) => setCompanionName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      void saveCompanion({ ...companion, label: companionName.trim() || "DeskPilot" });
-                    }
-                  }}
-                  onBlur={() => {
-                    const clean = companionName.trim() || "DeskPilot";
-                    if (clean !== companion.label) {
-                      void saveCompanion({ ...companion, label: clean });
-                    }
-                  }}
-                  placeholder="DeskPilot"
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-                />
+          <button
+            type="button"
+            aria-pressed={config.safety.mode === "act"}
+            onClick={() => onModeChange("act")}
+            className={`rounded-none border p-4 text-left transition cursor-pointer ${
+              config.safety.mode === "act"
+                ? "border-[var(--info)] border-l-4 bg-[var(--info-soft)]"
+                : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+            }`}
+          >
+            <div className="flex items-center gap-2 text-base font-bold text-[var(--text-primary)]">
+              <Zap className="h-5 w-5 text-[var(--info)]" aria-hidden="true" />
+              {t("modeAct")}
+            </div>
+            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">{t("modeActDesc")}</p>
+          </button>
+        </div>
+      </section>
+
+      {/* Floating Desktop Companion */}
+      <section
+        aria-labelledby="companion-heading"
+        className="dp-surface space-y-5 rounded-none p-5 sm:p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+          <div>
+            <h2
+              id="companion-heading"
+              className="font-display inline-flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]"
+            >
+              <Bot className="h-5 w-5 text-[var(--accent)]" aria-hidden="true" />
+              {t("safetyOrbTitle")}
+            </h2>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">{t("safetyOrbDesc")}</p>
+          </div>
+          <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={companion.enabled}
+              onChange={(e) => void saveCompanion({ ...companion, enabled: e.target.checked })}
+              className="h-5 w-5 accent-[var(--accent)]"
+            />
+            {t("safetyOrbVisible")}
+          </label>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="companion-name-input" className="dp-kicker block">
+              {t("safetyOrbName")}
+            </label>
+            <div className="mt-1.5 flex gap-2">
+              <input
+                id="companion-name-input"
+                value={companionName}
+                maxLength={24}
+                onChange={(e) => setCompanionName(e.target.value)}
+                className="dp-input min-h-[44px] flex-1 rounded-[2px] px-3 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  void saveCompanion({ ...companion, label: companionName.trim() || "DeskPilot" })
+                }
+                className="min-h-[44px] rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 text-xs font-bold uppercase tracking-wide text-[var(--text-primary)] cursor-pointer"
+              >
+                {t("saveName")}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="companion-corner-select" className="dp-kicker block">
+              {t("safetyOrbCorner")}
+            </label>
+            <select
+              id="companion-corner-select"
+              value={companion.corner}
+              onChange={(e) =>
+                void saveCompanion({ ...companion, corner: e.target.value as CompanionCorner })
+              }
+              className="dp-input mt-1.5 min-h-[44px] w-full rounded-[2px] px-3 py-2 text-sm"
+            >
+              <option value="bottom-right">{t("cornerBR")}</option>
+              <option value="bottom-left">{t("cornerBL")}</option>
+              <option value="top-right">{t("cornerTR")}</option>
+              <option value="top-left">{t("cornerTL")}</option>
+            </select>
+          </div>
+
+          {/* Color Swatches with visible text labels */}
+          <div className="md:col-span-2" role="group" aria-labelledby={colorGroupId}>
+            <span id={colorGroupId} className="dp-kicker block">
+              {t("safetyOrbColor")}
+            </span>
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {themeSwatches.map((sw) => (
                 <button
-                  onClick={() =>
-                    void saveCompanion({ ...companion, label: companionName.trim() || "DeskPilot" })
-                  }
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-700 cursor-pointer"
+                  key={sw.id}
+                  type="button"
+                  aria-pressed={companion.theme === sw.id}
+                  onClick={() => void saveCompanion({ ...companion, theme: sw.id })}
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-[2px] border px-3 py-2 text-xs font-bold cursor-pointer ${
+                    companion.theme === sw.id
+                      ? "border-[var(--accent)] border-l-4 bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+                  }`}
                 >
-                  Save
+                  <span className={`h-3 w-3 rounded-[2px] ${sw.dot}`} aria-hidden="true" />
+                  <span>{sw.label}</span>
                 </button>
-              </div>
-            </label>
-
-            <div className="block text-xs text-slate-300">
-              Theme Color
-              <div className="mt-1.5 flex items-center gap-2">
-                {THEME_SWATCHES.map((sw) => (
-                  <button
-                    key={sw.id}
-                    type="button"
-                    title={sw.label}
-                    onClick={() => void saveCompanion({ ...companion, theme: sw.id })}
-                    className={`h-6 w-6 rounded-full ${sw.dot} cursor-pointer transition ${
-                      companion.theme === sw.id
-                        ? "ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-110"
-                        : "opacity-65 hover:opacity-100"
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <label className="block text-xs text-slate-300">
-              Screen Corner
-              <select
-                value={companion.corner}
-                onChange={(e) =>
-                  void saveCompanion({ ...companion, corner: e.target.value as CompanionCorner })
-                }
-                className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-              >
-                <option value="bottom-right">Bottom Right</option>
-                <option value="bottom-left">Bottom Left</option>
-                <option value="top-right">Top Right</option>
-                <option value="top-left">Top Left</option>
-              </select>
-            </label>
-
-            <label className="block text-xs text-slate-300">
-              Orb Size ({companion.size}px)
-              <input
-                type="range"
-                min={44}
-                max={72}
-                step={2}
-                value={companion.size}
-                onChange={(e) =>
-                  void saveCompanion({ ...companion, size: Number(e.target.value) })
-                }
-                className="mt-2 w-full accent-cyan-400"
-              />
-            </label>
-
-            <label className="block text-xs text-slate-300">
-              Opacity ({Math.round(companion.opacity * 100)}%)
-              <input
-                type="range"
-                min={0.4}
-                max={1}
-                step={0.05}
-                value={companion.opacity}
-                onChange={(e) =>
-                  void saveCompanion({ ...companion, opacity: Number(e.target.value) })
-                }
-                className="mt-2 w-full accent-cyan-400"
-              />
-            </label>
-
-            <div className="flex flex-col justify-end gap-1.5 text-xs text-slate-300">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={companion.show_ghost_cursor}
-                  onChange={(e) =>
-                    void saveCompanion({ ...companion, show_ghost_cursor: e.target.checked })
-                  }
-                  className="accent-cyan-400"
-                />
-                Show AI Ghost Cursor
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={companion.show_keycap_hud}
-                  onChange={(e) =>
-                    void saveCompanion({ ...companion, show_keycap_hud: e.target.checked })
-                  }
-                  className="accent-cyan-400"
-                />
-                Show Live Keycap HUD
-              </label>
+              ))}
             </div>
           </div>
 
-          {/* Custom PNG Mascot / Avatar Upload */}
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs">
-            <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-200 hover:border-cyan-400 cursor-pointer">
-              <Upload className="h-3.5 w-3.5 text-cyan-400" />
-              {companion.avatar_path ? "Change Avatar Image" : "Upload Custom Avatar PNG"}
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={handleAvatarUpload}
-                className="hidden"
-              />
+          {/* Size & Opacity */}
+          <div>
+            <label htmlFor="companion-size-range" className="dp-kicker block">
+              {t("safetyOrbSize")} ({companion.size}px)
             </label>
-            {companion.avatar_path ? (
-              <button
-                onClick={() => void handleAvatarClear()}
-                className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white cursor-pointer"
-              >
-                Reset to Glass Orb
-              </button>
-            ) : (
-              <span className="text-[11px] text-slate-400">Using animated procedural Glass Orb</span>
-            )}
+            <input
+              id="companion-size-range"
+              type="range"
+              min={44}
+              max={72}
+              step={2}
+              value={companion.size}
+              onChange={(e) =>
+                void saveCompanion({ ...companion, size: Number(e.target.value) })
+              }
+              className="mt-1 min-h-[44px] w-full accent-[var(--accent)]"
+            />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="text-[11px] text-slate-400">Preview Mood:</span>
-            {(["idle", "scanning", "thinking", "guiding", "acting", "blocked"] as CompanionMood[]).map((mood) => (
-              <button
-                key={mood}
-                onClick={() => void api.previewCompanionMood(mood, `Preview: ${mood}`)}
-                className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] capitalize text-slate-200 hover:border-cyan-400 cursor-pointer"
-              >
-                {mood}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-300">
-            <span className="font-semibold text-slate-400">Orb Eyes Legend:</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-white" />
-              White = Guide Mode
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-yellow-300">
-              <span className="h-2 w-2 rounded-full bg-yellow-300 shadow-[0_0_6px_#fde047]" />
-              Golden Yellow = Act Mode
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-red-400">
-              <span className="h-2 w-2 rounded-full bg-red-400" />
-              Red X = Emergency Stop
-            </span>
+          <div>
+            <label htmlFor="companion-opacity-range" className="dp-kicker block">
+              {t("safetyOrbOpacity")} ({Math.round(companion.opacity * 100)}%)
+            </label>
+            <input
+              id="companion-opacity-range"
+              type="range"
+              min={0.4}
+              max={1}
+              step={0.01}
+              value={companion.opacity}
+              onChange={(e) =>
+                void saveCompanion({ ...companion, opacity: Number(e.target.value) })
+              }
+              className="mt-1 min-h-[44px] w-full accent-[var(--accent)]"
+            />
           </div>
         </div>
 
-        {/* Overlay & Kill-Switch Hardware Guard */}
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-          <div className="flex items-center gap-2 text-sm font-medium text-white">
-            <Eye className="h-4 w-4 text-emerald-400" />
-            Click-Through Overlay & Hardware Kill-Switch
-          </div>
+        {/* Toggles + Avatar + Test Highlight */}
+        <div className="flex flex-wrap items-center gap-4 pt-1">
+          <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={companion.show_ghost_cursor}
+              onChange={(e) =>
+                void saveCompanion({ ...companion, show_ghost_cursor: e.target.checked })
+              }
+              className="h-5 w-5 accent-[var(--accent)]"
+            />
+            {t("safetyGhostCursor")}
+          </label>
+          <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={companion.show_keycap_hud}
+              onChange={(e) =>
+                void saveCompanion({ ...companion, show_keycap_hud: e.target.checked })
+              }
+              className="h-5 w-5 accent-[var(--accent)]"
+            />
+            {t("safetyKeycapHud")}
+          </label>
+        </div>
 
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--border-subtle)] pt-4">
+          <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-primary)]">
+            <Upload className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+            <span>{companion.avatar_path ? t("safetyChangeAvatar") : t("safetyUploadAvatar")}</span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={handleAvatarUpload}
+              className="sr-only"
+            />
+          </label>
+          {companion.avatar_path && (
+            <button
+              type="button"
+              onClick={() => void handleAvatarClear()}
+              className="min-h-[44px] rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-primary)] cursor-pointer"
+            >
+              {t("safetyResetAvatar")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void testOverlay()}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-[2px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-primary)] cursor-pointer"
+          >
+            <Sparkles className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+            {t("safetyTestHighlight")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void api.clearOverlay().catch(showError)}
+            className="min-h-[44px] rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)] cursor-pointer"
+          >
+            {t("safetyClearOverlays")}
+          </button>
+        </div>
+
+        <div className="dp-elevated flex flex-wrap items-center gap-4 rounded-none px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
+          <span className="font-bold uppercase text-[var(--text-primary)]">{t("safetyOrbLegend")}</span>
+          <span>{t("legendWhite")}</span>
+          <span>{t("legendYellow")}</span>
+          <span>{t("legendRed")}</span>
+        </div>
+      </section>
+
+      {/* Privacy Shield */}
+      <section
+        aria-labelledby="privacy-heading"
+        className="dp-surface space-y-4 rounded-none p-5 sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+          <div>
+            <h2
+              id="privacy-heading"
+              className="font-display inline-flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]"
+            >
+              <Lock className="h-5 w-5 text-[var(--warn)]" aria-hidden="true" />
+              {t("safetyPrivacyTitle")}
+            </h2>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">{t("safetyPrivacyDesc")}</p>
+          </div>
           <div className="flex flex-wrap gap-2">
             <button
-              onClick={() => void testOverlay()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30 cursor-pointer"
+              type="button"
+              onClick={() => void applyPresetPack("passwords")}
+              className="min-h-[44px] rounded-[2px] border border-[var(--warn-border)] bg-[var(--warn-soft)] px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[var(--warn-text)] cursor-pointer"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              Test Screen Highlight
+              {t("presetPasswords")}
             </button>
             <button
-              onClick={() => void testCursorDemo()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/40 hover:bg-sky-500/30 cursor-pointer"
+              type="button"
+              onClick={() => void applyPresetPack("banking")}
+              className="min-h-[44px] rounded-[2px] border border-[var(--warn-border)] bg-[var(--warn-soft)] px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[var(--warn-text)] cursor-pointer"
             >
-              <MousePointer className="h-3.5 w-3.5" />
-              Test Ghost Cursor
+              {t("presetBanking")}
             </button>
             <button
-              onClick={() => void testWhiteboard()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/20 px-3 py-1.5 text-xs font-medium text-violet-300 ring-1 ring-violet-500/40 hover:bg-violet-500/30 cursor-pointer"
+              type="button"
+              onClick={() => void applyPresetPack("private")}
+              className="min-h-[44px] rounded-[2px] border border-[var(--warn-border)] bg-[var(--warn-soft)] px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[var(--warn-text)] cursor-pointer"
             >
-              <PenTool className="h-3.5 w-3.5" />
-              Test AR Whiteboard
+              {t("presetPrivate")}
             </button>
-            <button
-              onClick={() => void api.clearOverlay()}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-white cursor-pointer"
-            >
-              Clear Overlays
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 pt-1">
-            <label className="block text-xs text-slate-300">
-              Double-Esc Window (ms)
-              <input
-                type="number"
-                value={escWindow}
-                onChange={(e) => setEscWindow(Number(e.target.value) || 450)}
-                className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
-              />
-            </label>
-            <label className="block text-xs text-slate-300">
-              Mouse Override Distance (px)
-              <input
-                type="number"
-                value={mousePx}
-                onChange={(e) => setMousePx(Number(e.target.value) || 120)}
-                className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white"
-              />
-            </label>
-          </div>
-          <p className="text-[11px] text-slate-400">
-            Hotkeys: press <kbd className="rounded bg-slate-800 px-1 py-0.5 font-mono">Esc</kbd> twice or{" "}
-            <kbd className="rounded bg-slate-800 px-1 py-0.5 font-mono">Ctrl+Alt+K</kbd> anytime to freeze automation.
-          </p>
-        </div>
-      </div>
-
-      {/* Blacklist Manager */}
-      <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-medium text-white">
-            <Lock className="h-4 w-4 text-amber-400" />
-            Application & Window Blacklist (Redacts Perception & Blocks Actions)
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {Object.keys(PRESET_PACKS).map((name) => (
-              <button
-                key={name}
-                onClick={() => void applyPresetPack(name)}
-                className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-500/20 cursor-pointer"
-              >
-                + {name}
-              </button>
-            ))}
           </div>
         </div>
 
         <div className="grid gap-4 md:grid-cols-2">
           <div>
-            <div className="mb-1.5 text-xs font-medium text-slate-300">Blocked Process Tokens</div>
-            <div className="flex gap-1.5">
-              <input
-                value={newApp}
-                onChange={(e) => setNewApp(e.target.value)}
-                placeholder="e.g. keepass"
-                className="flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
-              />
-              <button
-                onClick={() => {
-                  if (!newApp.trim()) return;
-                  const next = Array.from(new Set([...apps, newApp.trim()]));
-                  setApps(next);
-                  setNewApp("");
-                  void saveBlacklistAndThresholds(next, patterns);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs text-white hover:bg-slate-700 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add
-              </button>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <form onSubmit={handleAddApp}>
+              <label htmlFor="blocked-app-input" className="dp-kicker mb-1.5 block">
+                {t("blockedAppsLabel")}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="blocked-app-input"
+                  value={newApp}
+                  onChange={(e) => setNewApp(e.target.value)}
+                  placeholder={t("blockedAppsPlaceholder")}
+                  className="dp-input min-h-[44px] flex-1 rounded-[2px] px-3 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[2px] bg-[var(--accent)] px-3.5 text-xs font-bold uppercase tracking-wide text-[var(--accent-fg)] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  {t("addButton")}
+                </button>
+              </div>
+            </form>
+            <div className="mt-2.5 flex flex-wrap gap-2">
               {apps.map((app) => (
                 <span
                   key={app}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-3 pr-1 font-mono text-xs text-[var(--text-primary)]"
                 >
-                  {app}
+                  <span>{app}</span>
                   <button
+                    type="button"
+                    aria-label={`${t("removePrefix")} ${app}`}
                     onClick={() => {
                       const next = apps.filter((a) => a !== app);
                       setApps(next);
                       void saveBlacklistAndThresholds(next, patterns);
                     }}
-                    className="text-slate-500 hover:text-red-400 cursor-pointer"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] text-[var(--text-muted)] hover:text-[var(--danger-icon)] cursor-pointer"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </span>
               ))}
@@ -521,61 +597,149 @@ export function SafetyControls({ config, onConfigSaved, onModeChange }: SafetyCo
           </div>
 
           <div>
-            <div className="mb-1.5 text-xs font-medium text-slate-300">Blocked Window Title Regexes</div>
-            <div className="flex gap-1.5">
-              <input
-                value={newPattern}
-                onChange={(e) => setNewPattern(e.target.value)}
-                placeholder="e.g. (?i)banking"
-                className="flex-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
-              />
-              <button
-                onClick={() => {
-                  if (!newPattern.trim()) return;
-                  const next = Array.from(new Set([...patterns, newPattern.trim()]));
-                  setPatterns(next);
-                  setNewPattern("");
-                  void saveBlacklistAndThresholds(apps, next);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs text-white hover:bg-slate-700 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add
-              </button>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <form onSubmit={handleAddPattern}>
+              <label htmlFor="blocked-pattern-input" className="dp-kicker mb-1.5 block">
+                {t("blockedPatternsLabel")}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="blocked-pattern-input"
+                  value={newPattern}
+                  onChange={(e) => setNewPattern(e.target.value)}
+                  placeholder={t("blockedPatternsPlaceholder")}
+                  className="dp-input min-h-[44px] flex-1 rounded-[2px] px-3 py-2 font-mono text-sm"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[2px] bg-[var(--accent)] px-3.5 text-xs font-bold uppercase tracking-wide text-[var(--accent-fg)] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  {t("addButton")}
+                </button>
+              </div>
+            </form>
+            <div className="mt-2.5 flex flex-wrap gap-2">
               {patterns.map((pat) => (
                 <span
                   key={pat}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-3 pr-1 font-mono text-xs text-[var(--text-primary)]"
                 >
-                  {pat}
+                  <span>{pat}</span>
                   <button
+                    type="button"
+                    aria-label={`${t("removePrefix")} ${pat}`}
                     onClick={() => {
                       const next = patterns.filter((p) => p !== pat);
                       setPatterns(next);
                       void saveBlacklistAndThresholds(apps, next);
                     }}
-                    className="text-slate-500 hover:text-red-400 cursor-pointer"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-[2px] text-[var(--text-muted)] hover:text-[var(--danger-icon)] cursor-pointer"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </span>
               ))}
             </div>
           </div>
         </div>
+      </section>
 
-        <div className="flex items-center justify-between pt-2">
-          <button
-            onClick={() => void saveBlacklistAndThresholds()}
-            className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-          >
-            Save Safety Rules
-          </button>
-          {notice && <span className="text-xs text-emerald-300">{notice}</span>}
-        </div>
-      </div>
+      {/* Collapsible Advanced Safety & Overlay Tests */}
+      <section className="dp-surface rounded-none p-5 sm:p-6">
+        <button
+          type="button"
+          aria-expanded={showAdvanced}
+          onClick={() => setShowAdvanced((s) => !s)}
+          className="flex min-h-[44px] w-full items-center justify-between text-left text-xs font-bold uppercase tracking-wider text-[var(--text-primary)] cursor-pointer"
+        >
+          <span>{t("safetyAdvancedToggle")}</span>
+          {showAdvanced ? (
+            <ChevronUp className="h-5 w-5" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-5 w-5" aria-hidden="true" />
+          )}
+        </button>
+
+        {showAdvanced && (
+          <div className="mt-4 space-y-4 border-t border-[var(--border-subtle)] pt-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="esc-window-input" className="dp-kicker block">
+                  {t("doubleEscLabel")}
+                </label>
+                <input
+                  id="esc-window-input"
+                  type="number"
+                  value={escWindow}
+                  onChange={(e) => setEscWindow(Number(e.target.value) || 450)}
+                  className="dp-input mt-1 min-h-[44px] w-full rounded-[2px] px-3 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="mouse-override-input" className="dp-kicker block">
+                  {t("mouseOverrideLabel")}
+                </label>
+                <input
+                  id="mouse-override-input"
+                  type="number"
+                  value={mousePx}
+                  onChange={(e) => setMousePx(Number(e.target.value) || 120)}
+                  className="dp-input mt-1 min-h-[44px] w-full rounded-[2px] px-3 py-2 font-mono text-sm"
+                />
+              </div>
+            </div>
+
+            <p className="text-xs text-[var(--text-secondary)]">{t("hotkeyHelp")}</p>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="dp-kicker">{t("previewMoodLabel")}</span>
+              {moodOptions.map((mood) => (
+                <button
+                  key={mood.id}
+                  type="button"
+                  onClick={() =>
+                    void api
+                      .previewCompanionMood(
+                        mood.id,
+                        t("moodPreviewPrefix", { mood: mood.label })
+                      )
+                      .catch(showError)
+                  }
+                  className="min-h-[44px] rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                >
+                  {mood.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void testCursorDemo()}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-primary)] cursor-pointer"
+              >
+                <MousePointer className="h-4 w-4 text-[var(--info)]" aria-hidden="true" />
+                {t("testGhostCursor")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void testWhiteboard()}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-primary)] cursor-pointer"
+              >
+                <PenTool className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                {t("testWhiteboard")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void saveBlacklistAndThresholds()}
+                className="min-h-[44px] rounded-[2px] bg-[var(--accent)] px-4 py-2 text-xs font-bold uppercase tracking-wide text-[var(--accent-fg)] cursor-pointer"
+              >
+                {t("saveSafetyRules")}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -34,6 +34,7 @@ class QtOverlayService:
         self._status_text = "Ready"
         self._safety_mode = SafetyMode.GUIDE
         self._killed = False
+        self._audio_level = 0.0
 
         self._on_toggle_mode: Callable[[], None] | None = None
         self._on_kill_switch: Callable[[], None] | None = None
@@ -41,6 +42,7 @@ class QtOverlayService:
         self._on_hide_companion: Callable[[], None] | None = None
         self._on_clear_annotations: Callable[[], None] | None = None
         self._on_toggle_companion: Callable[[], None] | None = None
+        self._on_toggle_voice: Callable[[], None] | None = None
         self._on_quit_app: Callable[[], None] | None = None
 
         self._proc: subprocess.Popen[str] | None = None
@@ -57,6 +59,7 @@ class QtOverlayService:
         on_hide_companion: Callable[[], None] | None = None,
         on_clear_annotations: Callable[[], None] | None = None,
         on_toggle_companion: Callable[[], None] | None = None,
+        on_toggle_voice: Callable[[], None] | None = None,
         on_quit_app: Callable[[], None] | None = None,
     ) -> None:
         self._on_toggle_mode = on_toggle_mode
@@ -65,6 +68,7 @@ class QtOverlayService:
         self._on_hide_companion = on_hide_companion
         self._on_clear_annotations = on_clear_annotations
         self._on_toggle_companion = on_toggle_companion
+        self._on_toggle_voice = on_toggle_voice
         self._on_quit_app = on_quit_app
 
     def _helper_command(self) -> list[str]:
@@ -118,6 +122,7 @@ class QtOverlayService:
                     "status_text": self._status_text,
                     "safety_mode": self._safety_mode.value,
                     "killed": self._killed,
+                    "audio_level": round(max(0.0, min(1.0, float(self._audio_level))), 3),
                 }
             )
         except Exception as exc:
@@ -207,12 +212,14 @@ class QtOverlayService:
         status_text: str = "",
         safety_mode: SafetyMode = SafetyMode.GUIDE,
         killed: bool = False,
+        audio_level: float = 0.0,
     ) -> None:
         self._mood = mood
         if status_text:
             self._status_text = status_text
         self._safety_mode = safety_mode
         self._killed = killed
+        self._audio_level = max(0.0, min(1.0, float(audio_level)))
         if self._running and not self._degraded:
             self._send(
                 {
@@ -221,6 +228,7 @@ class QtOverlayService:
                     "status_text": self._status_text,
                     "safety_mode": safety_mode.value,
                     "killed": killed,
+                    "audio_level": round(self._audio_level, 3),
                 }
             )
 
@@ -262,6 +270,8 @@ class QtOverlayService:
                     self._on_hide_companion()
                 elif ev == "toggle_companion" and self._on_toggle_companion:
                     self._on_toggle_companion()
+                elif ev == "toggle_voice" and self._on_toggle_voice:
+                    self._on_toggle_voice()
                 elif ev == "quit_app" and self._on_quit_app:
                     self._on_quit_app()
         except Exception:

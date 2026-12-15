@@ -5,20 +5,21 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from deskpilot_core.models import PerceptionMode, SafetyMode
 
 
 class VLMConfig(BaseModel):
-    """Runtime-agnostic OpenAI-compatible Vision-Language Model settings."""
+    """Runtime-agnostic OpenAI-compatible Vision-Language Model settings (optional)."""
 
+    enabled: bool = True
     provider_preset: str = "lmstudio"
     base_url: str = "http://localhost:1234/v1"
     model: str = "qwen3-vl-8b-instruct"
     api_key: str = ""
     timeout_s: float = 20.0
-    max_image_dim: int = 1280
+    max_image_dim: int = 1600
     grounding_template: str = "qwen3_vl"
     custom_system_prompt: str = ""
     custom_user_prompt: str = ""
@@ -118,6 +119,45 @@ class DaemonConfig(BaseModel):
     mcp_stateless: bool = True
 
 
+class VoiceConfig(BaseModel):
+    """Pluggable voice companion configuration (Gemini Live, Subscription CLI Bridge, Local LLM)."""
+
+    enabled: bool = False
+    backend: Literal["gemini_live", "subscription_cli", "local_llm"] = "gemini_live"
+    activation_mode: Literal["push_to_talk", "toggle", "continuous"] = "push_to_talk"
+    ptt_hotkey: str = "alt+space"
+    input_device: str = "default"
+    output_device: str = "default"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-live"
+    gemini_voice: str = "Puck"
+    cli_provider: Literal["agy", "claude", "codex", "custom"] = "agy"
+    cli_custom_command: str = ""
+
+    @field_validator("cli_provider", mode="before")
+    @classmethod
+    def _migrate_legacy_cli_provider(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip().lower() == "gemini":
+            return "agy"
+        return value
+    cli_timeout_s: float = 45.0
+    local_llm_base_url: str = ""
+    local_llm_model: str = ""
+    local_llm_api_key: str = ""
+    stt_engine: Literal["auto", "faster_whisper", "openai_compatible"] = "auto"
+    stt_model: str = "base"
+    stt_language: str = "auto"
+    stt_endpoint: str = ""
+    stt_api_key: str = ""
+    tts_engine: Literal["auto", "edge_neural", "openai_compatible", "os_native", "none"] = "auto"
+    tts_voice: str = ""
+    tts_endpoint: str = ""
+    tts_api_key: str = ""
+    barge_in: bool = True
+    auto_sleep_seconds: int = 30
+    system_prompt: str = ""
+
+
 class DeskPilotConfig(BaseModel):
     """Root DeskPilot configuration."""
 
@@ -127,6 +167,7 @@ class DeskPilotConfig(BaseModel):
     overlay: OverlayConfig = Field(default_factory=OverlayConfig)
     companion: CompanionConfig = Field(default_factory=CompanionConfig)
     daemon: DaemonConfig = Field(default_factory=DaemonConfig)
+    voice: VoiceConfig = Field(default_factory=VoiceConfig)
 
 
 def default_data_dir() -> Path:

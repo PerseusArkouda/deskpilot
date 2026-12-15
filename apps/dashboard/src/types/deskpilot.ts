@@ -1,6 +1,9 @@
 export type SafetyMode = "guide" | "act";
 export type PerceptionMode = "auto" | "tree" | "vision" | "compare";
-export type CompanionMood = "idle" | "scanning" | "thinking" | "guiding" | "acting" | "blocked" | "killed";
+export type CompanionMood = "idle" | "listening" | "scanning" | "thinking" | "speaking" | "guiding" | "acting" | "blocked" | "killed";
+export type VoiceState = "off" | "idle" | "listening" | "thinking" | "speaking" | "error";
+export type VoiceBackendId = "gemini_live" | "subscription_cli" | "local_llm";
+export type VoiceActivationMode = "push_to_talk" | "toggle" | "continuous";
 export type CompanionCorner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 export type CompanionTheme = "cyan" | "violet" | "emerald" | "amber" | "rose";
 
@@ -68,6 +71,7 @@ export interface PerceptionResult {
 }
 
 export interface VLMConfig {
+  enabled?: boolean;
   provider_preset: string;
   base_url: string;
   model: string;
@@ -133,6 +137,36 @@ export interface CompanionConfig {
   show_keycap_hud: boolean;
 }
 
+export interface VoiceConfig {
+  enabled: boolean;
+  backend: VoiceBackendId;
+  activation_mode: VoiceActivationMode;
+  ptt_hotkey: string;
+  input_device: string;
+  output_device: string;
+  gemini_api_key: string;
+  gemini_model: string;
+  gemini_voice: string;
+  cli_provider: "agy" | "claude" | "codex" | "custom";
+  cli_custom_command: string;
+  cli_timeout_s: number;
+  local_llm_base_url: string;
+  local_llm_model: string;
+  local_llm_api_key: string;
+  stt_engine: "auto" | "faster_whisper" | "openai_compatible";
+  stt_model: string;
+  stt_language: string;
+  stt_endpoint: string;
+  stt_api_key: string;
+  tts_engine: "auto" | "edge_neural" | "os_native" | "openai_compatible" | "none";
+  tts_voice: string;
+  tts_endpoint: string;
+  tts_api_key: string;
+  barge_in: boolean;
+  auto_sleep_seconds: number;
+  system_prompt: string;
+}
+
 export interface DeskPilotConfig {
   vlm: VLMConfig;
   perception: PerceptionConfig;
@@ -140,6 +174,7 @@ export interface DeskPilotConfig {
   overlay: OverlayConfig;
   companion: CompanionConfig;
   daemon: { host: string; port: number };
+  voice: VoiceConfig;
 }
 
 export interface CompanionState {
@@ -148,6 +183,66 @@ export interface CompanionState {
   status_text: string;
   safety_mode: SafetyMode;
   killed: boolean;
+  audio_level?: number;
+}
+
+export interface VoiceTranscriptItem {
+  id: string;
+  role: "user" | "assistant" | "tool" | "system";
+  text: string;
+  timestamp: string;
+  backend: string;
+}
+
+export interface VoiceStatus {
+  enabled: boolean;
+  running: boolean;
+  state: VoiceState;
+  backend: VoiceBackendId;
+  activation_mode: VoiceActivationMode;
+  audio_level: number;
+  ptt_active: boolean;
+  error: string | null;
+  transcript: VoiceTranscriptItem[];
+}
+
+export interface VoiceCliInfo {
+  id: string;
+  name: string;
+  installed: boolean;
+  path: string;
+  install_hint: string;
+  login_hint?: string;
+  auth_note?: string;
+  signed_in?: boolean | null;
+  auth_status?: string;
+}
+
+export interface VoiceAudioDevice {
+  id: number;
+  name: string;
+  is_default: boolean;
+}
+
+export interface VoiceCapabilities {
+  audio_available: boolean;
+  devices: { inputs: VoiceAudioDevice[]; outputs: VoiceAudioDevice[] };
+  clis: VoiceCliInfo[];
+  stt: {
+    faster_whisper_installed: boolean;
+    openai_endpoint_configured: boolean;
+    ready: boolean;
+    engines: string[];
+  };
+  tts: {
+    edge_neural_available?: boolean;
+    neural_voices?: { id: string; label: string }[];
+    os_native_available: boolean;
+    os_native_engine: string;
+    openai_endpoint_configured: boolean;
+    ready: boolean;
+  };
+  tools_count: number;
 }
 
 export interface SafetySnapshot {
@@ -179,6 +274,7 @@ export interface HealthResponse {
   capabilities: PlatformCapabilities;
   safety: SafetySnapshot;
   companion: CompanionState;
+  voice?: VoiceStatus;
 }
 
 export interface VLMTestResult {

@@ -137,7 +137,7 @@ class OpenAICompatibleVLMClient:
         else:
             user_prompt = config.custom_user_prompt.strip() or tpl.user_prompt_all
 
-        max_tok = min(config.max_tokens, 220) if query else config.max_tokens
+        max_tok = min(config.max_tokens, 512) if query else config.max_tokens
         raw_text = await self._chat_vision(
             config,
             sys_prompt,

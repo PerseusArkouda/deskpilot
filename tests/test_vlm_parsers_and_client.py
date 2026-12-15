@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from deskpilot_core.config import VLMConfig
+from deskpilot_core.models import BBox
 from deskpilot_perception.vlm.client import OpenAICompatibleVLMClient
 from deskpilot_perception.vlm.parsers import parse_vlm_elements
 
@@ -111,3 +112,27 @@ async def test_openai_vlm_client_mock_transport() -> None:
     els = await client.ground_elements(cfg, "AAAA", 1000, 1000, 0, 0, 1.0, 1.0)
     assert len(els) == 1
     assert els[0].name == "Deploy"
+
+
+def test_parse_strips_think_tags_and_supports_point_box_variants() -> None:
+    raw_think = (
+        "<think>Looking at the YouTube thumbnail near the center-left...</think>\n"
+        '[{"role":"Hyperlink","name":"ESP32 Demo","box_2d":[100,200,400,450]}]'
+    )
+    els1 = parse_vlm_elements(raw_think, img_w=1000, img_h=1000, coordinate_mode="norm_1000")
+    assert len(els1) == 1
+    assert els1[0].name == "ESP32 Demo"
+    assert els1[0].bbox == BBox(x=100, y=200, width=300, height=250)
+
+    raw_pt = '<think>unclosed reasoning before json {"name":"Play","point_2d":[500,300]}'
+    els2 = parse_vlm_elements(raw_pt, img_w=1000, img_h=1000, coordinate_mode="norm_1000")
+    assert len(els2) == 1
+    assert els2[0].bbox.cx == 500
+    assert els2[0].bbox.cy == 300
+
+    raw_xy = '{"name":"Video Card","x":250,"y":600}'
+    els3 = parse_vlm_elements(raw_xy, img_w=1000, img_h=1000, coordinate_mode="norm_1000")
+    assert len(els3) == 1
+    assert els3[0].bbox.cx == 250
+    assert els3[0].bbox.cy == 600
+
