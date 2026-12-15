@@ -831,6 +831,8 @@ class DeskPilotService:
             if self.config.safety.require_verification
             else None
         )
+        if pre_snap is not None and request.action == ActionType.TYPE and tx is None and ty is None:
+            pre_snap.region_bytes = b"type"
         if request.action == ActionType.TYPE:
             status_msg = f"Typing {len(request.text or '')} chars"
         elif request.action == ActionType.HOTKEY and request.keys:

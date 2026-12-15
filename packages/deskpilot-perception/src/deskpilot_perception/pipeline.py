@@ -90,7 +90,7 @@ _TAB_HINT_TOKENS: frozenset[str] = frozenset(
 
 
 _HUD_TEXT_RE = re.compile(
-    r"^(?:Finding:|Tiny\s+Click|Click\s*\(\d+|Type\b|Hotkey\b|Scroll\b|Move\b|Ready$|Listening|Thinking|Speaking)",
+    r"^(?:Tiny\s+Finding:|Finding:|Tiny\s+Click|Click\s*\(\d+|Type\b|Hotkey\b|Scroll\b|Move\b|Ready$|Listening|Thinking|Speaking)",
     re.IGNORECASE,
 )
 

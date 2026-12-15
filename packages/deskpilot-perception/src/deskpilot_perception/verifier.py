@@ -153,9 +153,9 @@ class ActionVerifier:
         if not revealed_controls and post_win.title == pre.window_title and diff.diff_ratio < 0.25:
             if pre.x is not None and pre.y is not None and region_ratio >= 0.08:
                 revealed_controls = await self._ocr_popup_fallback(pre.x, pre.y, diff)
-            elif pre.x is None and diff.diff_ratio >= 0.03:
+            elif pre.x is None and pre.region_bytes == b"type" and diff.diff_ratio >= 0.03:
                 wb = post_win.bbox
-                revealed_controls = await self._ocr_popup_fallback(max(0, wb.x + wb.width // 2), max(0, wb.y + min(320, wb.height // 3)), diff)
+                revealed_controls = await self._ocr_popup_fallback(max(0, wb.x + 560), max(0, wb.y + 380), diff)
 
         win_changed = post_win.title != pre.window_title
         changed = bool(diff.changed or region_ratio > 0.005 or win_changed or revealed_controls)
