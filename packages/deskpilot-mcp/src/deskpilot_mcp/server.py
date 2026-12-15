@@ -317,7 +317,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
         """
         return await resolved_backend.click_target(
             target=target,
-            action=ActionType(action.lower()),
+            action=ActionType({'key': 'hotkey', 'keypress': 'hotkey', 'press': 'hotkey', 'shortcut': 'hotkey', 'hover': 'move'}.get(action.strip().lower(), action.strip().lower())),
             mode=PerceptionMode(mode.lower()),
         )
 
@@ -370,7 +370,7 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
             to_x: Destination X coordinate when action='drag'.
             to_y: Destination Y coordinate when action='drag'.
             text: Text to type when action='type'.
-            keys: Key names for action='hotkey' (e.g. ['ctrl','s'], ['alt','tab'], ['volume_up'], ['volume_down'], ['volume_mute'], ['media_play_pause']).
+            keys: Key names for action='hotkey' (e.g. ['down'], ['enter'], ['esc']).
             delta_y: Scroll wheel steps when action='scroll' (negative scrolls down).
             preview_overlay: Briefly highlight target on screen before acting.
             target: Visible label/description to resolve to coordinates when no element_id/x/y is given (e.g. to hover a player).
