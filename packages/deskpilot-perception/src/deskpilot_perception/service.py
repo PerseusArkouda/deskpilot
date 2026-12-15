@@ -1212,7 +1212,7 @@ class DeskPilotService:
                 ok=False,
                 status="offscreen",
                 message=(
-                    "Element '" + (el.name or target) + "' is offscreen at (" + str(el.bbox.cx) + ", " + str(el.bbox.cy) + "). Do NOT scroll; open the tab search menu (click 'Search and manage tabs' or press Ctrl+Shift+A), type a short keyword from the tab title, then press down and enter."
+                    "Element '" + (el.name or target) + "' is offscreen at (" + str(el.bbox.cx) + ", " + str(el.bbox.cy) + "). Do NOT scroll; open the tab search menu (click 'Search and manage tabs'), type a short keyword from the tab title, then press down and enter."
                 ),
                 action=action,
                 target_x=el.bbox.cx,
