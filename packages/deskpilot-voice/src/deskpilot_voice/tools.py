@@ -21,16 +21,9 @@ DEFAULT_VOICE_SYSTEM_PROMPT = (
     "Keep spoken replies short, natural, and conversational. Answer in the same language the user speaks. "
     "When pointing at screen elements, always pass target='<exact visible text or element description>' "
     "instead of guessing x/y coordinates. "
-    "If click_target returns status='offscreen', open the app's tab/search menu (e.g. 'Search and manage tabs' "
-    "or Ctrl+Shift+A), type the query with press_enter=False (omitting target when the search box auto-focuses), "
-    "and then select the matching tab: in address-bar tab search (like Firefox '% ') or popup filter lists, "
-    "the first dropdown row is often a web search rather than 'Switch to Tab', so press 'down' then 'enter' "
-    "(or inspect_region below the bar/popup and click 'Switch to Tab' / the matching item directly). Always verify "
-    "post_window_title changed before moving to the next step. "
-    "Players and modern web apps auto-hide controls (volume, timeline, hover toolbars) until hovered: hover the "
-    "player with perform_action(action='move', ...) and inspect 'Revealed controls' (or click/focus it and use "
-    "arrow/media keys or scroll). Always inspect 'Revealed controls' in action responses (new sliders, menus, "
-    "popups) to finish multi-step adjustments immediately."
+    "MOUSE-FIRST POLICY: Prefer mouse interactions (click_target, perform_action move/click/drag/scroll) and control_window over keyboard shortcuts so behavior stays reliable across Windows, macOS, and Linux regardless of focus. Reserve keyboard input for typing text (type_into) or when the user explicitly requests a key/shortcut. "
+    "If click_target returns status='offscreen', click the app's tab/search button (e.g. 'Search and manage tabs'), type a short keyword with type_into(text='...', press_enter=False) (omit target when the search box auto-focuses), and click 'Switch to Tab' or the matching dropdown item from 'Revealed controls' (only use down+enter if no clickable item is exposed). Verify post_window_title changed before moving on. "
+    "Video/media players and modern web apps auto-hide controls (play/pause, mute, volume slider, timeline) until hovered: always hover the player area first with perform_action(action='move', ...) and click or drag the controls shown in 'Revealed controls' instead of sending media/letter hotkeys. Always inspect 'Revealed controls' in action responses to finish multi-step adjustments immediately."
 )
 
 
