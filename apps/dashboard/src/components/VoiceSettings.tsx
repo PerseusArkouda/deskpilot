@@ -287,6 +287,24 @@ export function VoiceSettings({
                 );
               })}
             </div>
+
+            <div className="pt-2">
+              <label className="mb-1 block text-xs font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                CLI Model ({draft.cli_provider})
+              </label>
+              <select
+                value={draft.cli_model ?? ""}
+                onChange={(e) => setDraft((prev) => ({ ...prev, cli_model: e.target.value }))}
+                className="w-full rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
+              >
+                <option value="">Auto (CLI default)</option>
+                {(caps?.clis.find((c) => c.id === draft.cli_provider)?.models ?? []).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.id})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         )}
 
@@ -559,6 +577,7 @@ export function VoiceSettings({
                     className="dp-input min-h-[44px] w-full rounded-[2px] px-3 py-2 text-sm"
                   >
                     <option value="tiny">tiny</option>
+                    <option value="whisper-large-v3-turbo">whisper-large-v3-turbo (Groq)</option>
                     <option value="base">base</option>
                     <option value="small">small</option>
                   </select>
@@ -625,6 +644,54 @@ export function VoiceSettings({
                     placeholder="http://localhost:8001/v1"
                     className="dp-input min-h-[44px] w-full rounded-[2px] px-3 py-2 text-sm"
                   />
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateVoice("stt_engine", "openai_compatible" as typeof draft.stt_engine);
+                        updateVoice("stt_endpoint", "https://api.groq.com/openai/v1");
+                        updateVoice("stt_model", "whisper-large-v3-turbo");
+                      }}
+                      className="dp-btn rounded-[2px] border border-[var(--dp-border)] px-2.5 py-1 text-xs"
+                    >
+                      Use Groq Whisper Preset
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="voice-stt-language" className="mb-1 block text-xs font-medium">
+                    STT Language
+                  </label>
+                  <select
+                    id="voice-stt-language"
+                    value={draft.stt_language || "auto"}
+                    onChange={(e) => updateVoice("stt_language", e.target.value)}
+                    className="dp-input min-h-[44px] w-full rounded-[2px] px-3 py-2 text-sm"
+                  >
+                    <option value="auto">Auto-detect</option>
+                    <option value="en">English (en)</option>
+                    <option value="el">Greek (el)</option>
+                    <option value="de">German (de)</option>
+                    <option value="fr">French (fr)</option>
+                    <option value="es">Spanish (es)</option>
+                    <option value="it">Italian (it)</option>
+                    <option value="pt">Portuguese (pt)</option>
+                    <option value="ja">Japanese (ja)</option>
+                    <option value="zh">Chinese (zh)</option>
+                  </select>
+             </div>
+             <div>
+               <label htmlFor="voice-stt-api-key" className="mb-1 block text-xs font-medium">
+                 STT API Key (Optional / Groq)
+               </label>
+               <input
+                 id="voice-stt-api-key"
+                 type="password"
+                 value={draft.stt_api_key || ""}
+                 onChange={(e) => updateVoice("stt_api_key", e.target.value)}
+                 placeholder="gsk_..."
+                 className="dp-input min-h-[44px] w-full rounded-[2px] px-3 py-2 text-sm"
+               />
                 </div>
                 <div>
                   <label htmlFor="voice-tts-url" className="dp-kicker mb-1 block">
@@ -686,6 +753,22 @@ export function VoiceSettings({
 
         {/* Save Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
+      <label className="dp-elevated flex cursor-pointer items-center justify-between gap-3 rounded-none p-4">
+        <div>
+          <p className="text-sm font-bold text-[var(--text-primary)]">Text-Only Mode (No Mic / No Voice)</p>
+          <p className="text-xs text-[var(--text-muted)]">
+            Replies in text only (Skydive style) without opening your microphone or speaking aloud.
+          </p>
+        </div>
+        <input
+          type="checkbox"
+          checked={Boolean(draft.text_only)}
+          onChange={(e) => setDraft((prev) => ({ ...prev, text_only: e.target.checked }))}
+          className="h-5 w-5 accent-[var(--accent)]"
+        />
+      </label>
+
+
           <button
             type="button"
             disabled={saving}

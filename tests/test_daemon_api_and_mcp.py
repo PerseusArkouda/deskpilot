@@ -132,7 +132,7 @@ async def test_mcp_server_tools_execute_cleanly(deskpilot_service) -> None:
         "describe_screen",
         "get_safety_status",
     }.issubset(tool_names)
-    assert len(tool_names) == 15
+    assert len(tool_names) == 16
 
     def _extract(res):
         if getattr(res, "structuredContent", None) is not None:

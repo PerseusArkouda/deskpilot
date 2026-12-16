@@ -207,6 +207,9 @@ class DeskPilotService:
             asyncio.run_coroutine_threadsafe(self.clear_overlay(), self._loop)
 
     def _sync_companion(self, mood: CompanionMood, status_text: str, auto_idle_s: float = 0.0) -> None:
+        if mood == CompanionMood.IDLE and getattr(self, '_voice_turn_active', False):
+            mood = CompanionMood.THINKING
+            status_text = 'Working...'
         effective_mood = CompanionMood.KILLED if self.safety.is_killed else mood
         effective_text = (
             f"STOP: {self.safety.kill_reason or 'halted'}"
@@ -283,6 +286,7 @@ class DeskPilotService:
         audio_level: float = 0.0,
         emit_event: bool = True,
     ) -> None:
+        self._voice_turn_active = mood in {CompanionMood.THINKING, CompanionMood.LISTENING, CompanionMood.SPEAKING}
         self._companion_audio_level = max(0.0, min(1.0, float(audio_level)))
         self._sync_companion(mood, status_text)
         if emit_event and self._loop and self._loop.is_running():
@@ -499,6 +503,127 @@ class DeskPilotService:
             duration_ms=elapsed,
         )
         return {"answer": answer, "window": window.model_dump(mode="json"), "elapsed_ms": round(elapsed, 2)}
+
+    async def capture_screen(self, max_dim: int = 1280, show_grid: bool = True) -> dict[str, Any]:
+        raw_win = await self.platform.accessibility.get_active_window_context()
+        win = self.safety.annotate_window(raw_win)
+        if win.is_blacklisted:
+            return {"ok": False, "error": win.blacklist_reason or "Window is blacklisted."}
+        b64, w, h, ox, oy, sx, sy = await self.platform.capture.capture_base64(
+            bbox=None, max_dim=max(320, min(1920, int(max_dim))), fmt="JPEG"
+        )
+        if show_grid and b64:
+            try:
+                import base64
+                from io import BytesIO
+                from PIL import Image, ImageDraw
+
+                img = Image.open(BytesIO(base64.b64decode(b64))).convert("RGBA")
+                overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+                draw = ImageDraw.Draw(overlay)
+                iw, ih = img.size
+                for step in range(100, 1000, 100):
+                    gx = int(round(iw * step / 1000.0))
+                    gy = int(round(ih * step / 1000.0))
+                    draw.line([(gx, 0), (gx, ih)], fill=(0, 255, 255, 70), width=1)
+                    draw.line([(0, gy), (iw, gy)], fill=(0, 255, 255, 70), width=1)
+                    draw.rectangle([gx + 2, 2, gx + 30, 16], fill=(0, 0, 0, 170))
+                    draw.text((gx + 4, 3), str(step), fill=(0, 255, 255, 255))
+                    draw.rectangle([2, gy + 2, 30, gy + 16], fill=(0, 0, 0, 170))
+                    draw.text((4, gy + 3), str(step), fill=(0, 255, 255, 255))
+                out = Image.alpha_composite(img, overlay).convert("RGB")
+                buf = BytesIO()
+                out.save(buf, format="JPEG", quality=85)
+                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            except Exception:
+                pass
+        return {
+            "ok": True, "image_b64": b64, "mime_type": "image/jpeg",
+            "width": w, "height": h, "window": win.title,
+        }
+
+    async def visual_step(self, goal: str, execute: bool = True) -> dict[str, Any]:
+        """Use the local VLM to observe the screen for a goal, plan 0..1000 actions, and optionally execute them."""
+        t0 = time.perf_counter()
+        raw_win = await self.platform.accessibility.get_active_window_context()
+        win = self.safety.annotate_window(raw_win)
+        if win.is_blacklisted:
+            return {"ok": False, "status": "blocked", "error": win.blacklist_reason or "Window is blacklisted."}
+
+        self._sync_companion(CompanionMood.THINKING, f"Visual: {goal[:18]}")
+        b64, img_w, img_h, ox, oy, sx, sy = await self.platform.capture.capture_base64(
+            bbox=None, max_dim=min(1280, self.config.vlm.max_image_dim), fmt="JPEG"
+        )
+        full_w = img_w * sx
+        full_h = img_h * sy
+
+        plan = await self.vlm.plan_visual_step(self.config.vlm, b64, goal)
+        raw_actions = plan.get("actions") if isinstance(plan.get("actions"), list) else []
+        executed: list[dict[str, Any]] = []
+
+        def _norm_to_px(pt: Any) -> tuple[int | None, int | None]:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                nx, ny = float(pt[0]), float(pt[1])
+                return int(round(ox + (nx / 1000.0) * full_w)), int(round(oy + (ny / 1000.0) * full_h))
+            return None, None
+
+        if execute and raw_actions:
+            for idx, act in enumerate(raw_actions[:4]):
+                if not isinstance(act, dict):
+                    continue
+                act_name = str(act.get("action") or "").strip().lower()
+                try:
+                    act_type = ActionType(act_name)
+                except ValueError:
+                    continue
+                px, py = _norm_to_px(act.get("point_2d") or act.get("point"))
+                tx, ty = _norm_to_px(act.get("to_point_2d") or act.get("to_point"))
+                req = ActionRequest(
+                    action=act_type,
+                    x=px,
+                    y=py,
+                    to_x=tx,
+                    to_y=ty,
+                    text=act.get("text"),
+                    keys=list(act.get("keys") or []),
+                    delta_y=int(act.get("delta_y") or 0),
+                    preview_overlay=False,
+                    label=f"vlm:{act_name}",
+                )
+                res = await self.execute_action(req)
+                executed.append({
+                    "action": act_name,
+                    "ok": res.ok,
+                    "status": res.status,
+                    "x": res.target_x,
+                    "y": res.target_y,
+                    "message": res.message,
+                })
+                if not res.ok:
+                    break
+                if idx < len(raw_actions) - 1:
+                    await asyncio.sleep(0.16)
+
+        elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
+        self._sync_companion(CompanionMood.IDLE, "Ready", auto_idle_s=1.8)
+        await self._record_audit(
+            category="perception",
+            event="perception.visual_step",
+            status="ok",
+            window_title=win.title,
+            app_name=win.app_name,
+            summary=f"visual_step '{goal[:40]}' -> {len(executed)} action(s) in {elapsed:.0f} ms",
+            duration_ms=elapsed,
+            details={"goal": goal, "plan": plan, "executed": executed},
+        )
+        return {
+            "ok": True,
+            "window": win.title,
+            "observation": plan.get("observation", ""),
+            "reasoning": plan.get("reasoning", ""),
+            "executed": executed,
+            "elapsed_ms": elapsed,
+        }
 
     async def describe_screen(self, prompt: str) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -747,6 +872,18 @@ class DeskPilotService:
         window = self.safety.annotate_window(raw_window)
 
         tx, ty = request.x, request.y
+        to_x, to_y = request.to_x, request.to_y
+        if request.coord_space.strip().lower() == "norm1000":
+            try:
+                diff = await self.platform.capture.compute_diff()
+                sw = diff.screen_width or 1920
+                sh = diff.screen_height or 1080
+            except Exception:
+                sw, sh = 1920, 1080
+            if tx is not None: tx = int(round(tx * sw / 1000.0))
+            if ty is not None: ty = int(round(ty * sh / 1000.0))
+            if to_x is not None: to_x = int(round(to_x * sw / 1000.0))
+            if to_y is not None: to_y = int(round(to_y * sh / 1000.0))
         target_bbox: BBox | None = None
         if request.element_id:
             cached = self.perception.get_cached_element(request.element_id)
@@ -862,8 +999,8 @@ class DeskPilotService:
                     GhostCursorEvent(
                         x=tx,
                         y=ty,
-                        to_x=request.to_x,
-                        to_y=request.to_y,
+                        to_x=to_x,
+                        to_y=to_y,
                         action=request.action.value,
                         label="" if request.action == ActionType.MOVE else request.label,
                         delta_y=request.delta_y,
@@ -886,8 +1023,8 @@ class DeskPilotService:
                 action=request.action,
                 x=tx,
                 y=ty,
-                to_x=request.to_x,
-                to_y=request.to_y,
+                to_x=to_x,
+                to_y=to_y,
                 text=request.text,
                 keys=request.keys,
                 delta_y=request.delta_y,

@@ -1,8 +1,10 @@
 from __future__ import annotations
+import json
 
 from typing import Any, Protocol
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ImageContent, TextContent
 
 from deskpilot_core.models import (
     ActionRequest,
@@ -79,6 +81,8 @@ class MCPBackend(Protocol):
     ) -> dict[str, Any]: ...
 
     async def inspect_region(self, bbox: BBox, prompt: str) -> dict[str, Any]: ...
+
+    async def visual_step(self, goal: str, execute: bool = True) -> dict[str, Any]: ...
 
     async def describe_screen(self, prompt: str) -> dict[str, Any]: ...
 
@@ -209,6 +213,9 @@ class ServiceMCPBackend:
 
     async def inspect_region(self, bbox: BBox, prompt: str) -> dict[str, Any]:
         return await self._service.inspect_region(bbox=bbox, prompt=prompt)
+
+    async def visual_step(self, goal: str, execute: bool = True) -> dict[str, Any]:
+        return await self._service.visual_step(goal=goal, execute=execute)
 
     async def describe_screen(self, prompt: str) -> dict[str, Any]:
         return await self._service.describe_screen(prompt=prompt)
@@ -469,11 +476,71 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
         return await resolved_backend.inspect_region(bbox=bbox, prompt=prompt)
 
     @mcp.tool()
+    async def visual_step(goal: str, execute: bool = True) -> dict[str, Any]:
+        """Use the local VLM (e.g. Qwen3-VL) to inspect the current screen, plan exact 0..1000 coordinates for a visual goal (games, canvases, sliders, custom UI), execute the action(s), and return clean JSON."""
+        return await resolved_backend.visual_step(goal=goal, execute=execute)
+
+    @mcp.tool()
     async def describe_screen(
         prompt: str = "Describe what is currently visible on the user's screen, including web page content, video titles, text, and interactive controls.",
     ) -> dict[str, Any]:
         """Capture the active window and ask the local VLM to read/describe its visual content (web pages, YouTube videos, articles, images), also listing open visible browser tabs on browser windows."""
         return await resolved_backend.describe_screen(prompt=prompt)
+
+    @mcp.tool()
+    async def capture_screenshot(max_width: int = 1280, quality: int = 75) -> list[TextContent | ImageContent]:
+        """Capture the current desktop screen and return it directly as an image for multimodal LLMs (no local VLM required)."""
+        import base64
+        import io
+        import time
+        from PIL import Image
+        t0 = time.perf_counter()
+
+        img = None
+        try:
+            import mss
+            with mss.mss() as sct:
+                mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+                raw = sct.grab(mon)
+                img = Image.frombytes("RGB", raw.size, raw.rgb)
+        except Exception:
+            from PIL import ImageGrab
+            img = ImageGrab.grab().convert("RGB")
+
+        orig_w, orig_h = img.size
+        if max_width > 0 and orig_w > max_width:
+            new_h = max(1, int(orig_h * (max_width / orig_w)))
+            img = img.resize((max_width, new_h), Image.Resampling.LANCZOS)
+
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=max(30, min(95, quality)))
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        svc = backend if isinstance(backend, DeskPilotService) else getattr(resolved_backend, "_service", None)
+        if svc is not None and hasattr(svc, "_record_audit"):
+            try:
+                await svc._record_audit(
+                    category="perception",
+                    event="perception.screenshot",
+                    status="ok",
+                    summary=f"Captured screenshot {orig_w}x{orig_h} -> {img.width}x{img.height} in {elapsed_ms:.1f} ms",
+                    duration_ms=round(elapsed_ms, 2),
+                    details={"orig_width": orig_w, "orig_height": orig_h, "sent_width": img.width, "sent_height": img.height},
+                )
+            except Exception:
+                pass
+
+        return [
+            TextContent(
+                type="text",
+                text=(
+                    f"Screenshot captured. Real screen resolution: {orig_w}x{orig_h} pixels "
+                    f"(image sent at {img.width}x{img.height}). "
+                    f"When calling perform_action with pixel coordinates, map to 0..{orig_w} x 0..{orig_h}."
+                ),
+            ),
+            ImageContent(type="image", data=b64, mimeType="image/jpeg"),
+        ]
 
     @mcp.tool()
     async def get_safety_status() -> dict[str, Any]:

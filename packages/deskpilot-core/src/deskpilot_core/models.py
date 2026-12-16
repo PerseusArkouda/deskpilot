@@ -409,6 +409,7 @@ class ActionRequest(BaseModel):
     delta_y: int = 0
     preview_overlay: bool = True
     label: str = ""
+    coord_space: str = "pixel"
     target: str | None = None
 
 

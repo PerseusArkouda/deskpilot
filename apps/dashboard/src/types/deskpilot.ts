@@ -147,6 +147,8 @@ export interface VoiceConfig {
   gemini_api_key: string;
   gemini_model: string;
   gemini_voice: string;
+  text_only?: boolean;
+  cli_model?: string;
   cli_provider: "agy" | "claude" | "codex" | "custom";
   cli_custom_command: string;
   cli_timeout_s: number;
@@ -207,6 +209,7 @@ export interface VoiceStatus {
 }
 
 export interface VoiceCliInfo {
+  models?: { id: string; name: string }[];
   id: string;
   name: string;
   installed: boolean;

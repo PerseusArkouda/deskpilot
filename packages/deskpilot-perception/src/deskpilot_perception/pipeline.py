@@ -512,7 +512,7 @@ class HybridPerceptionEngine:
             else:
                 run_vlm = True
 
-        if run_vlm and not config.vlm.enabled and req_mode != PerceptionMode.VISION:
+        if run_vlm and not config.vlm.enabled:
             run_vlm = False
             if not fallback_reason:
                 fallback_reason = "Local VLM disabled (using fast OS tree + OCR)"

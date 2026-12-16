@@ -99,6 +99,68 @@ def _check_cli_auth_status(
     return signed_in, detail
 
 
+
+_MODELS_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+
+
+def _discover_cli_models(
+    cli_id: str, binary: str, force_refresh: bool = False
+) -> list[dict[str, str]]:
+    """Dynamically read available models from each installed CLI or its local cache."""
+    if os.environ.get("DESKPILOT_HEADLESS") == "1":
+        return []
+    now = time.monotonic()
+    if not force_refresh and cli_id in _MODELS_CACHE:
+        ts, cached = _MODELS_CACHE[cli_id]
+        if (now - ts) < 30.0:
+            return cached
+
+    models: list[dict[str, str]] = []
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    try:
+        if cli_id == "agy":
+            proc = subprocess.run(
+                [binary, "models"],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                creationflags=creationflags,
+            )
+            if proc.returncode == 0:
+                for raw_line in (proc.stdout or "").splitlines():
+                    line = _ANSI_RE.sub("", raw_line).strip()
+                    if not line:
+                        continue
+                    parts = re.split(r"\s{2,}", line, maxsplit=1)
+                    mid = parts[0].strip()
+                    mname = parts[1].strip() if len(parts) > 1 else mid
+                    if mid and not mid.startswith("-"):
+                        models.append({"id": mid, "name": mname})
+        elif cli_id == "codex":
+            import json as _json
+
+            cache_path = Path.home() / ".codex" / "models_cache.json"
+            if cache_path.is_file():
+                data = _json.loads(cache_path.read_text(encoding="utf-8"))
+                for item in data.get("models", []):
+                    slug = str(item.get("slug") or "").strip()
+                    if slug:
+                        models.append(
+                            {"id": slug, "name": str(item.get("display_name") or slug)}
+                        )
+        elif cli_id == "claude":
+            models = [
+                {"id": "sonnet", "name": "Claude Sonnet"},
+                {"id": "opus", "name": "Claude Opus"},
+                {"id": "haiku", "name": "Claude Haiku"},
+            ]
+    except Exception:
+        models = []
+
+    _MODELS_CACHE[cli_id] = (now, models)
+    return models
+
+
 def detect_installed_clis(force_refresh: bool = False) -> list[dict[str, Any]]:
     """Inspect PATH and default locations for official subscription-backed AI CLIs."""
     agy_install = (
@@ -148,6 +210,7 @@ def detect_installed_clis(force_refresh: bool = False) -> list[dict[str, Any]]:
                 "auth_note": auth_note,
                 "signed_in": signed_in,
                 "auth_status": auth_status,
+                "models": _discover_cli_models(binary, resolved, force_refresh=force_refresh) if resolved else [],
             }
         )
     return out
@@ -235,9 +298,10 @@ def build_cli_command(
         return [*parts, prompt]
 
     binary = _resolve_cli_binary(provider) or provider
+    model = (getattr(config, "cli_model", "") or "").strip()
     full_prompt = f"[System Instructions]\n{sys_prompt}\n\n{hist_txt}User: {prompt}"
     if provider == "agy":
-        return [
+        cmd = [
             binary,
             "-p",
             full_prompt,
@@ -246,8 +310,11 @@ def build_cli_command(
             "--settings",
             '{"permissions":{"allow":["mcp(deskpilot/*)"]}}',
         ]
+        if model:
+            cmd.extend(["--model", model])
+        return cmd
     if provider == "claude":
-        return [
+        cmd = [
             binary,
             "-p",
             f"{hist_txt}User: {prompt}" if hist_txt else prompt,
@@ -258,8 +325,11 @@ def build_cli_command(
             "--append-system-prompt",
             sys_prompt,
         ]
+        if model:
+            cmd.extend(["--model", model])
+        return cmd
     if provider == "codex":
-        return [binary, "exec", full_prompt]
+        return [binary, "exec", "-m", model, "-"] if model else [binary, "exec", "-"]
     raise RuntimeError(f"Unsupported CLI provider: {provider}")
 
 
@@ -282,14 +352,20 @@ class SubscriptionCliVoiceBackend:
     async def start(self, config: DeskPilotConfig, callbacks: VoiceCallbacks) -> None:
         self._config = config
         self._callbacks = callbacks
-        self._mic = AudioInputStream(
-            on_chunk=self._on_mic_chunk,
-            device=config.voice.input_device,
-            sample_rate=16000,
-            blocksize=1600,
-        )
-        self._mic.start()
-        callbacks.on_state(VoiceState.IDLE, f"CLI ready ({config.voice.cli_provider})")
+        if not getattr(config.voice, "text_only", False):
+            try:
+                self._mic = AudioInputStream(
+                    on_chunk=self._on_mic_chunk,
+                    device=config.voice.input_device,
+                    sample_rate=16000,
+                    blocksize=1600,
+                )
+                self._mic.start()
+            except Exception as exc:
+                logger.warning("Audio input unavailable; continuing in text-only mode: %s", exc)
+                self._mic = None
+        mode_tag = "text-only" if getattr(config.voice, "text_only", False) else "ready"
+        callbacks.on_state(VoiceState.IDLE, f"CLI {mode_tag} ({config.voice.cli_provider})")
 
     def _on_mic_chunk(self, chunk: bytes, level: float) -> None:
         if not self._listening or not self._callbacks:
@@ -355,9 +431,15 @@ class SubscriptionCliVoiceBackend:
                         f"'{vcfg.cli_provider}' CLI was not found on PATH. Install and sign in first."
                     )
 
+            use_stdin = vcfg.cli_provider == "codex"
+            stdin_payload: bytes | None = None
+            if use_stdin:
+                sys_prompt = (vcfg.system_prompt or "").strip() or DEFAULT_VOICE_SYSTEM_PROMPT
+                hist_txt = _format_history(self._history)
+                stdin_payload = f"[System Instructions]\n{sys_prompt}\n\n{hist_txt}User: {cleaned}\n".encode("utf-8")
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.PIPE if use_stdin else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -366,7 +448,7 @@ class SubscriptionCliVoiceBackend:
             if raw_timeout <= 45.0:
                 raw_timeout = 90.0
             stdout_b, stderr_b = await asyncio.wait_for(
-                proc.communicate(),
+                proc.communicate(input=stdin_payload),
                 timeout=max(5.0, raw_timeout),
             )
             self._proc = None
@@ -395,12 +477,21 @@ class SubscriptionCliVoiceBackend:
         self._callbacks.on_transcript("assistant", reply)
         self._history.append((cleaned, reply))
         del self._history[:-3]
+        if getattr(vcfg, "text_only", False):
+            self._callbacks.on_audio_level(0.0)
+            self._callbacks.on_state(VoiceState.IDLE, f"CLI text-only ({vcfg.cli_provider})")
+            return
         self._callbacks.on_state(VoiceState.SPEAKING, "Speaking...")
         try:
             await self._tts.speak(reply, vcfg, on_level=self._callbacks.on_audio_level)
         finally:
             self._callbacks.on_audio_level(0.0)
-            self._callbacks.on_state(VoiceState.IDLE, f"CLI ready ({vcfg.cli_provider})")
+            try:
+                import winsound
+                winsound.MessageBeep(winsound.MB_OK)
+            except Exception:
+                pass
+            self._callbacks.on_state(VoiceState.IDLE, "Done — Ready")
 
     async def interrupt(self) -> None:
         await self._tts.stop()

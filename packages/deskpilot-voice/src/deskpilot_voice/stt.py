@@ -1,4 +1,7 @@
 from __future__ import annotations
+import os
+import sys
+_GLOBAL_WHISPER_CACHE: dict[str, object] = {}
 
 import asyncio
 import importlib.util
@@ -20,6 +23,7 @@ class STTService:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
         self._whisper_cache: dict[str, Any] = {}
+        self._worker_proc = None
 
     @staticmethod
     def faster_whisper_installed() -> bool:
@@ -43,7 +47,7 @@ class STTService:
             return self._whisper_cache[model_name]
         from faster_whisper import WhisperModel
 
-        model = WhisperModel(model_name or "small", device="cpu", compute_type="int8")
+        model = WhisperModel(model_name or "small", device="cpu", compute_type="int8", cpu_threads=2)
         self._whisper_cache[model_name] = model
         return model
 
@@ -76,14 +80,48 @@ class STTService:
         )
 
     async def _transcribe_faster_whisper(self, wav_bytes: bytes, config: VoiceConfig) -> str:
-        lang = None if not config.stt_language or config.stt_language == "auto" else config.stt_language
+        import asyncio
+        import json
+        import tempfile
+        from pathlib import Path
 
-        def _run() -> str:
-            model = self._get_whisper_model(config.stt_model or "small")
-            segments, _info = model.transcribe(io.BytesIO(wav_bytes), language=lang, vad_filter=True)
-            return " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
+        worker_script = Path(__file__).with_name("_whisper_worker.py")
+        if self._worker_proc is None or self._worker_proc.returncode is not None:
+            self._worker_proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                str(worker_script),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
 
-        return await asyncio.to_thread(_run)
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp.write(wav_bytes)
+            wav_path = tmp.name
+
+        try:
+            lang = getattr(config, "stt_language", None) or getattr(config, "language", None) or ""
+            payload = json.dumps({
+                "wav_path": wav_path,
+                "model": config.stt_model or "small",
+                "language": lang,
+            }) + "\n"
+            assert self._worker_proc.stdin and self._worker_proc.stdout
+            self._worker_proc.stdin.write(payload.encode("utf-8"))
+            await self._worker_proc.stdin.drain()
+            raw = await asyncio.wait_for(self._worker_proc.stdout.readline(), timeout=120.0)
+            if not raw:
+                self._worker_proc = None
+                raise RuntimeError("Whisper worker process exited unexpectedly.")
+            resp = json.loads(raw.decode("utf-8"))
+            if resp.get("error"):
+                raise RuntimeError(resp["error"])
+            return str(resp.get("text") or "").strip()
+        finally:
+            try:
+                os.unlink(wav_path)
+            except OSError:
+                pass
 
     async def _transcribe_openai_http(self, wav_bytes: bytes, config: VoiceConfig) -> str:
         endpoint = (config.stt_endpoint or "").strip().rstrip("/")

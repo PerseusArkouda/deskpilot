@@ -221,6 +221,24 @@ class DaemonHTTPClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def capture_screen(self, max_dim: int = 1280) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+            resp = await client.post(
+                f"{self.base_url}/api/v1/perception/capture",
+                params={"max_dim": max_dim},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    async def visual_step(self, goal: str, execute: bool = True) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+            resp = await client.post(
+                f"{self.base_url}/api/v1/perception/visual-step",
+                json={"goal": goal, "execute": execute},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
     async def describe_screen(self, prompt: str) -> dict[str, Any]:
         client = self._get_client()
         resp = await client.post(

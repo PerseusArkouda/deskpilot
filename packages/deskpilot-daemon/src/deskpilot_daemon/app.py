@@ -65,6 +65,11 @@ class RegionRequest(BaseModel):
     prompt: str = "Read all text and describe UI elements visible in this region."
 
 
+class VisualStepRequest(BaseModel):
+    goal: str
+    execute: bool = True
+
+
 class DescribeScreenRequest(BaseModel):
     prompt: str = (
         "Describe what is currently visible on the user's screen, including web page content, "
@@ -374,6 +379,14 @@ def create_app(
     async def inspect_region(req: RegionRequest) -> dict[str, Any]:
         bbox = BBox(x=req.x, y=req.y, width=max(8, req.width), height=max(8, req.height))
         return await dp_service.inspect_region(bbox=bbox, prompt=req.prompt)
+
+    @app.post("/api/v1/perception/capture")
+    async def capture_screen(max_dim: int = 1280) -> dict[str, Any]:
+        return await dp_service.capture_screen(max_dim=max_dim)
+
+    @app.post("/api/v1/perception/visual-step")
+    async def visual_step(req: VisualStepRequest) -> dict[str, Any]:
+        return await dp_service.visual_step(goal=req.goal, execute=req.execute)
 
     @app.post("/api/v1/perception/describe")
     async def describe_screen(req: DescribeScreenRequest) -> dict[str, Any]:

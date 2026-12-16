@@ -132,6 +132,8 @@ class VoiceConfig(BaseModel):
     gemini_model: str = "gemini-3.8-live"
     gemini_voice: str = "Puck"
     cli_provider: Literal["agy", "claude", "codex", "custom"] = "agy"
+    cli_model: str = ""
+    text_only: bool = False
     cli_custom_command: str = ""
 
     @field_validator("cli_provider", mode="before")

@@ -174,3 +174,44 @@ class OpenAICompatibleVLMClient:
             image_b64,
             max_tokens_override=min(config.max_tokens, 320),
         )
+
+    async def plan_visual_step(
+        self,
+        config: VLMConfig,
+        image_b64: str,
+        goal: str,
+    ) -> dict[str, Any]:
+        import json as _json
+        import re as _re
+
+        sys_prompt = (
+            "You are a precise desktop computer-use vision agent. "
+            "Given a screenshot and a user goal, return ONLY a valid single-line JSON object with NO markdown fences and NO extra prose. "
+            "Use normalized 0..1000 coordinates [x, y] relative to the full image (0,0 is top-left; 1000,1000 is bottom-right). "
+            'Schema: {"observation": "short factual description of relevant state", '
+            '"reasoning": "short step rationale", '
+            '"actions": [{"action": "click|double_click|right_click|drag|type|hotkey|scroll", '
+            '"point_2d": [x, y], "to_point_2d": [x2, y2], "text": "...", "keys": ["..."], "delta_y": 0}]} '
+            "Rules: Whenever a task requires selecting a source and then clicking a destination (e.g. moving a chess piece or item), you MUST output BOTH click objects in the actions array in order [source_click, destination_click] in this single response (never output only one click). "
+            "Only include fields needed for each action. If no action is needed or possible, return actions: []."
+        )
+        user_prompt = f"Goal: {goal}\nReturn ONLY the JSON object."
+        raw = await self._chat_vision(
+            config,
+            sys_prompt,
+            user_prompt,
+            image_b64,
+            max_tokens_override=min(config.max_tokens, 600),
+        )
+        cleaned = _re.sub(r"<think>.*?</think>", "", raw, flags=_re.DOTALL | _re.IGNORECASE).strip()
+        cleaned = _re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=_re.IGNORECASE).strip()
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+        try:
+            data = _json.loads(cleaned)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+        return {"observation": cleaned[:400], "reasoning": "Failed to parse JSON from VLM", "actions": []}

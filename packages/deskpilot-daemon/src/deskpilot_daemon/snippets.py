@@ -26,6 +26,10 @@ def _resolve_mcp_command() -> tuple[str, list[str]]:
 
 
 def build_mcp_snippets(host: str = "127.0.0.1", port: int = 8765) -> dict[str, dict[str, str]]:
+    if host in ("0.0.0.0", "::", ""):
+        host = "127.0.0.1"
+    _cli_cmd, _cli_args = _resolve_mcp_command()
+    _cli_full = " ".join([f'"{_cli_cmd}"' if " " in _cli_cmd else _cli_cmd, *_cli_args])
     """Build ready-to-paste MCP client configuration snippets."""
     cmd, base_args = _resolve_mcp_command()
     http_url = f"http://{host}:{port}/mcp"
@@ -99,5 +103,15 @@ def build_mcp_snippets(host: str = "127.0.0.1", port: int = 8765) -> dict[str, d
             "title": "Cursor (.cursor/mcp.json)",
             "description": "Add DeskPilot UI perception and guide overlays inside Cursor.",
             "code": json.dumps(cursor_mcp, indent=2),
+        },
+        "codex_cli": {
+            "title": "OpenAI Codex CLI (codex mcp add)",
+            "description": "Registers DeskPilot as an MCP server in OpenAI Codex CLI so Subscription Bridge and terminal sessions can control the desktop.",
+            "code": f"codex mcp add deskpilot -- {_cli_full}",
+        },
+        "claude_code_cli": {
+            "title": "Claude Code CLI (claude mcp add)",
+            "description": "Registers DeskPilot as an MCP server in Claude Code CLI for Subscription Bridge and terminal workflows.",
+            "code": f"claude mcp add deskpilot -- {_cli_full}",
         },
     }
