@@ -24,6 +24,28 @@ logger = logging.getLogger("deskpilot.voice.cli_bridge")
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
+_TOKENS_RE = re.compile(r"tokens used\s+([0-9,]+)", re.IGNORECASE)
+
+CLI_USAGE_STATS: dict[str, Any] = {
+    "codex_calls": 0,
+    "codex_tokens": 0,
+    "codex_total_s": 0.0,
+    "codex_last_s": 0.0,
+    "codex_last_tokens": 0,
+}
+
+
+def record_codex_usage(stderr_text: str, duration_s: float) -> int:
+    m = _TOKENS_RE.search(stderr_text or "")
+    tokens = int(m.group(1).replace(",", "")) if m else 0
+    CLI_USAGE_STATS["codex_calls"] += 1
+    CLI_USAGE_STATS["codex_tokens"] += tokens
+    CLI_USAGE_STATS["codex_total_s"] = round(CLI_USAGE_STATS["codex_total_s"] + duration_s, 2)
+    CLI_USAGE_STATS["codex_last_s"] = round(duration_s, 2)
+    CLI_USAGE_STATS["codex_last_tokens"] = tokens
+    return tokens
+
+
 
 def _resolve_cli_binary(binary: str) -> str | None:
     """Resolve CLI executable on PATH or known default install locations."""
@@ -329,7 +351,14 @@ def build_cli_command(
             cmd.extend(["--model", model])
         return cmd
     if provider == "codex":
-        return [binary, "exec", "-m", model, "-"] if model else [binary, "exec", "-"]
+        effort = (getattr(config, "cli_reasoning_effort", "low") or "low").strip().lower()
+        cmd = [binary, "exec", "--skip-git-repo-check"]
+        if effort in ("low", "medium", "high"):
+            cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        if model:
+            cmd.extend(["-m", model])
+        cmd.append("-")
+        return cmd
     raise RuntimeError(f"Unsupported CLI provider: {provider}")
 
 
@@ -435,8 +464,17 @@ class SubscriptionCliVoiceBackend:
             stdin_payload: bytes | None = None
             if use_stdin:
                 sys_prompt = (vcfg.system_prompt or "").strip() or DEFAULT_VOICE_SYSTEM_PROMPT
+                mcp_rules = (
+                    "RULES: Exclusively use the deskpilot MCP tools for all screen perception "
+                    "and desktop/browser actions. NEVER use built-in shell, PowerShell, cmd, "
+                    "or browser tools."
+                )
+                safety_rules = (self._config.safety.custom_safety_rules or "").strip()
+                extra = f"\n\n{mcp_rules}"
+                if safety_rules:
+                    extra += f"\nUSER SAFETY RULES: {safety_rules}"
                 hist_txt = _format_history(self._history)
-                stdin_payload = f"[System Instructions]\n{sys_prompt}\n\n{hist_txt}User: {cleaned}\n".encode("utf-8")
+                stdin_payload = f"[System Instructions]\n{sys_prompt}{extra}\n\n{hist_txt}User: {cleaned}\n".encode("utf-8")
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdin=asyncio.subprocess.PIPE if use_stdin else asyncio.subprocess.DEVNULL,
@@ -447,10 +485,21 @@ class SubscriptionCliVoiceBackend:
             raw_timeout = float(vcfg.cli_timeout_s or 90.0)
             if raw_timeout <= 45.0:
                 raw_timeout = 90.0
-            stdout_b, stderr_b = await asyncio.wait_for(
-                proc.communicate(input=stdin_payload),
-                timeout=max(5.0, raw_timeout),
+            timeout_s = max(5.0, raw_timeout)
+            communicate = (
+                proc.communicate(input=stdin_payload)
+                if use_stdin
+                else proc.communicate()
             )
+            try:
+                stdout_b, stderr_b = await asyncio.wait_for(
+                    communicate,
+                    timeout=timeout_s,
+                )
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+                raise RuntimeError(f"'{vcfg.cli_provider}' CLI timed out after {int(timeout_s)}s.")
             self._proc = None
             out_txt = _ANSI_RE.sub("", stdout_b.decode("utf-8", errors="replace")).strip()
             err_txt = _ANSI_RE.sub("", stderr_b.decode("utf-8", errors="replace")).strip()

@@ -113,6 +113,10 @@ export interface SafetyConfig {
   mouse_override_px: number;
   preview_before_act_ms: number;
   require_verification: boolean;
+  protected_apps?: string[];
+  block_close_protected_apps?: boolean;
+  block_destructive_hotkeys?: boolean;
+  custom_safety_rules?: string;
 }
 
 export interface OverlayConfig {
@@ -140,6 +144,7 @@ export interface CompanionConfig {
 export interface VoiceConfig {
   enabled: boolean;
   backend: VoiceBackendId;
+  brain_delegation?: "direct" | "subscription_cli";
   activation_mode: VoiceActivationMode;
   ptt_hotkey: string;
   input_device: string;
@@ -149,6 +154,7 @@ export interface VoiceConfig {
   gemini_voice: string;
   text_only?: boolean;
   cli_model?: string;
+  cli_reasoning_effort?: "low" | "medium" | "high";
   cli_provider: "agy" | "claude" | "codex" | "custom";
   cli_custom_command: string;
   cli_timeout_s: number;

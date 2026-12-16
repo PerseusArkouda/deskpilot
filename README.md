@@ -48,12 +48,15 @@ flowchart LR
   - **Guide Mode** (default, read-only + visual highlights) vs **Act Mode** (autonomous mouse/keyboard execution with pre-action preview and post-action screen-diff verification).
   - **Application & Window Title Blacklist** (blocks password managers, banking, private browsing — redacting both perception and actions).
   - **Hardware Kill-Switch:** Double-`Esc`, `Ctrl+Alt+K`, dashboard button, companion double-click, and automatic **user mouse-override detection**.
+  - **AI Guardrails (ACT Mode):** Configurable **Protected Apps** list (e.g., Firefox, Chrome, Edge, Brave) that blocks accidental window closing until explicitly confirmed (`confirmed=True`), blocks destructive hotkeys (`Alt+F4`, `Ctrl+Q`, `Ctrl+Shift+W`) on protected apps, and syncs user-defined **Custom Safety Rules** across all connected AI models (Voice, Codex/CLI, and MCP clients).
+- **Built-in Voice & Brain-Split Delegation (`deskpilot-voice`):** Talk hands-free via Gemini Live while delegating complex multi-step desktop tasks to Codex/Claude CLI over MCP — including a Subscription Bridge for direct screenshot coordinate perception without requiring a local VLM.
 - **Modular Multi-Package Layout:**
   - `deskpilot-core` — Pure OS-agnostic domain models, port interfaces, EventBus, SafetyEngine, SQLite AuditStore.
   - `deskpilot-platform` — Pluggable OS adapters (`windows`, `macos`, `linux`, `mock`) + entry-point plugin discovery (`deskpilot.platforms`).
   - `deskpilot-perception` — Hybrid pipeline, VLM presets/parsers/client, ActionVerifier, `DeskPilotService`.
   - `deskpilot-mcp` — `MCPServer` exposing 15 token-efficient tools (perception, overlays, native window control, app/URL launching, 1-step semantic click/type, drag, media keys, clipboard) over `stdio` and Streamable HTTP.
   - `deskpilot-daemon` — FastAPI + WebSocket server, mounted `/mcp` Streamable HTTP endpoint, CLI (`deskpilot`), and React Web Cockpit (`apps/dashboard`).
+  - `deskpilot-voice` — Real-time Voice & Brain-Split engine supporting Gemini Live voice, Subscription CLI Bridge (Codex / Claude CLI delegation with MCP-only enforcement), and Text-Only mode.
 
 ---
 
@@ -74,7 +77,7 @@ flowchart LR
 Pre-built standalone bundles include Python, PySide6/Qt6, FastAPI, native OCR, MCP server, and the Web Cockpit — just download and run!
 
 ### Windows
-1. Download **`DeskPilot-Setup-0.1.0-win64.exe`** (or **`DeskPilot-0.1.0-win64-portable.zip`**) from [GitHub Releases](https://github.com/PerseusArkouda/deskpilot/releases).
+1. Download **`DeskPilot-Setup-0.2.0-win64.exe`** (or **`DeskPilot-0.2.0-win64-portable.zip`**) from [GitHub Releases](https://github.com/PerseusArkouda/deskpilot/releases).
 2. Double-click **`DeskPilot.exe`**. Your Web Cockpit opens automatically at `http://127.0.0.1:8765`, and you can control everything from the **Companion Orb** or **System Tray icon**.
    *(If Windows SmartScreen warns on an unsigned open-source installer, click **More info → Run anyway**.)*
 3. For additional OCR languages on Windows: *Settings → Time & language → Language & region → Add a language*, then click **Refresh Languages** in the Web Cockpit (**VLM & Perception**).
@@ -90,7 +93,7 @@ Because DeskPilot is an open-source app not yet notarized with a paid Apple Deve
 3. Launch **`DeskPilot.app`** and grant **Accessibility** and **Screen Recording** permissions in *System Settings → Privacy & Security*.
 
 ### Linux
-1. Extract **`DeskPilot-0.1.0-linux-x86_64.tar.gz`** and run `./DeskPilot/DeskPilot`.
+1. Extract **`DeskPilot-0.2.0-linux-x86_64.tar.gz`** and run `./DeskPilot/DeskPilot`.
 2. For fast local multi-language OCR, install Tesseract & desired language packs (e.g. English + Greek):
    ```bash
    sudo apt install tesseract-ocr tesseract-ocr-ell
@@ -110,7 +113,7 @@ cd deskpilot
 Or manually:
 ```powershell
 py -3.10 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e packages\deskpilot-core -e packages\deskpilot-platform -e packages\deskpilot-perception -e packages\deskpilot-mcp -e packages\deskpilot-daemon
+.\.venv\Scripts\python.exe -m pip install -e packages\deskpilot-core -e packages\deskpilot-platform -e packages\deskpilot-perception -e packages\deskpilot-mcp -e packages\deskpilot-daemon -e packages\deskpilot-voice
 cd apps\dashboard
 npm install
 npm run build

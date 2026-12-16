@@ -910,6 +910,8 @@ class DeskPilotService:
                 tx, ty = found.bbox.cx, found.bbox.cy
 
         allowed, status_code, reason = self.safety.check_action_allowed(window, request.action)
+        if allowed and request.action == ActionType.HOTKEY:
+            allowed, status_code, reason = self.safety.check_hotkey_allowed(window, request.keys)
         if not allowed:
             mood = CompanionMood.KILLED if status_code == "killed" else CompanionMood.BLOCKED
             self._sync_companion(mood, reason[:24], auto_idle_s=2.5)
@@ -1147,7 +1149,7 @@ class DeskPilotService:
                     break
 
         allowed, status_code, reason = self.safety.check_mutation_allowed(
-            target_ctx, f"window:{request.action.value}"
+            target_ctx, f"window:{request.action.value}", confirmed=request.confirmed
         )
         if not allowed:
             mood = CompanionMood.KILLED if status_code == "killed" else CompanionMood.BLOCKED

@@ -124,7 +124,7 @@ async def test_execute_action_emits_ghost_cursor_and_keycap_events(deskpilot_ser
 async def test_mcp_annotate_screen_tool(deskpilot_service) -> None:
     mcp = create_mcp_server(deskpilot_service)
     tools = await mcp.list_tools()
-    assert len(tools) == 16
+    assert len(tools) == 17
     assert "annotate_screen" in {t.name for t in tools}
 
     raw = await mcp.call_tool(

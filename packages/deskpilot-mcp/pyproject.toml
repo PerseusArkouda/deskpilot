@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deskpilot-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Model Context Protocol (MCP) server exposing DeskPilot perception, overlays, and safe OS actions."
 requires-python = ">=3.10"
 license = { text = "MIT" }

@@ -263,10 +263,10 @@ def test_subscription_cli_command_builder_and_detection(monkeypatch: pytest.Monk
 
     cmd_codex = build_cli_command(VoiceConfig(backend="subscription_cli", cli_provider="codex"), "Hello")
     assert cmd_codex[1] == "exec"
-    assert len(cmd_codex) == 3
-    assert "[System Instructions]" in cmd_codex[2]
-    assert "DeskPilot" in cmd_codex[2]
-    assert cmd_codex[2].endswith("User: Hello")
+    assert "--skip-git-repo-check" in cmd_codex
+    assert cmd_codex[-1] == "-"  # Codex reads the prompt from stdin.
+    assert "model_reasoning_effort" in " ".join(cmd_codex)
+    assert len(cmd_codex) == 6
 
     cmd_custom = build_cli_command(
         VoiceConfig(backend="subscription_cli", cli_provider="custom", cli_custom_command='mycli --ask "{prompt}"'),
@@ -485,3 +485,57 @@ async def test_builtin_stt_ready_and_describe_screen_optional_vlm_fallback(
     res_fallback = await deskpilot_service.describe_screen("Read screen")
     assert "Active window:" in res_fallback["answer"]
     assert "latest_screen.jpg" in res_fallback["answer"]
+
+
+@pytest.mark.asyncio
+async def test_codex_cli_stdin_and_timeout_handling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DESKPILOT_HEADLESS", "1")
+    monkeypatch.setattr("deskpilot_voice.backends.cli_bridge._resolve_cli_binary", lambda p: "codex" if p == "codex" else None)
+
+    captured_stdin: list[bytes | None] = []
+    killed = {"flag": False}
+
+    class _FakeCodexProc:
+        returncode = 0
+
+        async def communicate(self, input=None):
+            captured_stdin.append(input)
+            return b"Codex completed.\n", b""
+
+        def kill(self):
+            killed["flag"] = True
+
+        async def wait(self):
+            return 0
+
+    async def _fake_exec(*_args, **_kwargs):
+        return _FakeCodexProc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+    backend = SubscriptionCliVoiceBackend(tts=_FakeTTS())
+    errors: list[str] = []
+    transcripts: list[tuple[str, str]] = []
+    callbacks = VoiceCallbacks(
+        on_state=lambda _s, _t: None,
+        on_transcript=lambda r, txt: transcripts.append((r, txt)),
+        on_audio_level=lambda _lvl: None,
+        on_error=lambda err: errors.append(err),
+    )
+    cfg = DeskPilotConfig(
+        voice=VoiceConfig(enabled=True, text_only=True, backend="subscription_cli", cli_provider="codex")
+    )
+    await backend.start(cfg, callbacks)
+    await backend.send_text("Open calculator")
+    assert errors == []
+    assert captured_stdin and b"User: Open calculator" in (captured_stdin[0] or b"")
+    assert ("assistant", "Codex completed.") in transcripts
+
+    # Now simulate timeout
+    async def _timeout_wait_for(coro, timeout=None):
+        coro.close()
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(asyncio, "wait_for", _timeout_wait_for)
+    await backend.send_text("Hang forever")
+    assert killed["flag"] is True
+    assert any("timed out" in e for e in errors)

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import logging
 import os
+import time
 from typing import Any
 
 from deskpilot_core.config import DeskPilotConfig, VoiceConfig
@@ -13,6 +14,7 @@ from deskpilot_voice.backends.base import VoiceCallbacks
 from deskpilot_voice.tools import DEFAULT_VOICE_SYSTEM_PROMPT, DeskPilotToolRegistry
 
 logger = logging.getLogger("deskpilot.voice.gemini_live")
+_active_delegated_tasks = 0
 
 
 def build_live_connect_config(
@@ -37,7 +39,42 @@ def build_live_connect_config(
         ),
         "input_audio_transcription": types.AudioTranscriptionConfig(),
         "output_audio_transcription": types.AudioTranscriptionConfig(),
-        "tools": [types.Tool(function_declarations=tool_registry.to_gemini_function_declarations())],
+        "tools": [
+            types.Tool(
+                function_declarations=[
+                    *[
+                        d for d in tool_registry.to_gemini_function_declarations()
+                        if getattr(d, "name", "") in {
+                            "describe_screen",
+                            "get_screen_state",
+                            "list_windows",
+                            "inspect_region",
+                            "get_safety_status",
+                        }
+                    ],
+                    types.FunctionDeclaration(
+                        name="delegate_desktop_task",
+                        description=(
+                            "Delegate any action-oriented or multi-step desktop/browser task "
+                            "(clicking, typing, opening apps, navigating, editing) to the background "
+                            "execution agent (Codex/Claude CLI). For quick read-only questions about "
+                            "what is currently on screen or which windows are open, use the direct "
+                            "read-only tools (describe_screen, get_screen_state, list_windows) instead."
+                        ),
+                        parameters=types.Schema(
+                            type=types.Type.OBJECT,
+                            properties={
+                                "instruction": types.Schema(
+                                    type=types.Type.STRING,
+                                    description="Clear, complete instruction of what to do on the user's computer.",
+                                )
+                            },
+                            required=["instruction"],
+                        ),
+                    ),
+                ]
+            )
+        ] if getattr(config, "brain_delegation", "direct") == "subscription_cli" else [types.Tool(function_declarations=tool_registry.to_gemini_function_declarations())],
     }
 
     # Gemini 3.8 Live rejects thinking_config on base gemini-3.8-live,
@@ -56,6 +93,7 @@ async def handle_live_message(
     output_stream: AudioOutputStream,
     *,
     continuous: bool = False,
+    vcfg: Any = None,
 ) -> None:
     """Process one Gemini Live server message (audio chunks, transcripts, barge-in, tool calls)."""
     from google.genai import types
@@ -105,26 +143,133 @@ async def handle_live_message(
             call_name = str(getattr(call, "name", "") or "")
             call_args = dict(getattr(call, "args", None) or {})
             callbacks.on_transcript("tool", f"{call_name}({call_args})")
-            result = await tool_registry.execute(call_name, call_args)
-            responses.append(
-                types.FunctionResponse(
-                    id=getattr(call, "id", None),
-                    name=call_name,
-                    response={"result": result},
+            if call_name == "delegate_desktop_task" and vcfg is not None:
+                call_id = getattr(call, "id", None)
+                instr = str(call_args.get("instruction", "")).strip()
+
+                global _active_delegated_tasks
+                _active_delegated_tasks += 1
+                callbacks.on_state(VoiceState.THINKING, f"Working ({vcfg.cli_provider})...")
+
+                async def _run_delegated(
+                    _call_id: Any = call_id,
+                    _call_name: str = call_name,
+                    _instr: str = instr,
+                ) -> None:
+                    global _active_delegated_tasks
+                    import tempfile, time
+                    from deskpilot_voice.backends.cli_bridge import build_cli_command, record_codex_usage
+                    argv = build_cli_command(vcfg, _instr)
+                    needs_stdin = vcfg.cli_provider == "codex" or (argv and argv[-1] == "-")
+                    codex_prompt = (
+                        "RULES: Exclusively use the deskpilot MCP tools for all screen perception "
+                        "and desktop/browser actions. NEVER use built-in shell, PowerShell, cmd, "
+                        "or browser tools. Be fast and reply in 1-2 concise sentences.\n\n"
+                        + (
+                            f"USER SAFETY RULES: {str(tool_registry._service.safety.snapshot().get('custom_safety_rules', '')).strip()}\n"
+                            if getattr(tool_registry, "_service", None) and str(tool_registry._service.safety.snapshot().get('custom_safety_rules', '')).strip()
+                            else ""
+                        )
+                        + f"TASK: {_instr}\n"
+                    )
+                    stdin_bytes = codex_prompt.encode("utf-8") if needs_stdin else None
+                    timeout_s = max(90.0, float(vcfg.cli_timeout_s or 90.0))
+                    t0 = time.monotonic()
+                    logger.info("delegate_desktop_task started (%s): %s", vcfg.cli_provider, _instr[:120])
+                    try:
+                        proc = await asyncio.create_subprocess_exec(
+                            *argv,
+                            cwd=tempfile.gettempdir(),
+                            stdin=asyncio.subprocess.PIPE if needs_stdin else asyncio.subprocess.DEVNULL,
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        try:
+                            out_b, err_b = await asyncio.wait_for(
+                                proc.communicate(input=stdin_bytes),
+                                timeout=timeout_s,
+                            )
+                        except asyncio.TimeoutError:
+                            proc.kill()
+                            await proc.wait()
+                            msg = f"'{vcfg.cli_provider}' CLI timed out after {int(timeout_s)}s."
+                            logger.warning("delegate_desktop_task timeout: %s", msg)
+                            callbacks.on_error(msg)
+                            res = {"ok": False, "error": msg}
+                        else:
+                            out_txt = out_b.decode("utf-8", errors="replace").strip()
+                            err_txt = err_b.decode("utf-8", errors="replace").strip()
+                            if proc.returncode != 0:
+                                detail = err_txt or out_txt or f"CLI exited with code {proc.returncode}"
+                                logger.warning("delegate_desktop_task failed (rc=%s): %s", proc.returncode, detail[:200])
+                                callbacks.on_error(detail)
+                                res = {"ok": False, "error": detail[:2000]}
+                            else:
+                                elapsed = time.monotonic() - t0
+                                tok = record_codex_usage(err_txt, elapsed) if vcfg.cli_provider == "codex" else 0
+                                reply = out_txt or err_txt or "Done."
+                                logger.info("delegate_desktop_task finished (rc=0, %.1fs, %d tokens): %s", elapsed, tok, reply[:160])
+                                res = {"ok": True, "summary": reply[:2000]}
+                    except Exception as exc:
+                        msg = str(exc) or type(exc).__name__
+                        logger.warning("delegate_desktop_task exception: %s", msg)
+                        callbacks.on_error(msg)
+                        res = {"ok": False, "error": msg}
+
+                    try:
+                        await session.send_tool_response(
+                            function_responses=[
+                                types.FunctionResponse(
+                                    id=_call_id,
+                                    name=_call_name,
+                                    response={"result": res},
+                                )
+                            ]
+                        )
+                        logger.info("delegate_desktop_task tool response sent to Gemini Live")
+                    except Exception as exc:
+                        logger.warning("Failed to send delegated tool response: %s", exc)
+                    finally:
+                        _active_delegated_tasks = max(0, _active_delegated_tasks - 1)
+
+                asyncio.create_task(_run_delegated(), name="deskpilot-delegate-task")
+                continue
+            else:
+                result = await tool_registry.execute(call_name, call_args)
+                responses.append(
+                    types.FunctionResponse(
+                        id=getattr(call, "id", None),
+                        name=call_name,
+                        response={"result": result},
+                    )
                 )
-            )
         if responses:
             await session.send_tool_response(function_responses=responses)
 
     interaction_status = getattr(message, "interaction_status", None)
     turn_complete = getattr(server_content, "turn_complete", False) if server_content else False
-    if interaction_status == "IDLE" or (turn_complete and interaction_status != "IN_PROGRESS"):
+    if (interaction_status == "IDLE" or (turn_complete and interaction_status != "IN_PROGRESS")) and _active_delegated_tasks == 0:
+        async def _reset_after_playback() -> None:
+            for _ in range(300):  # up to 15s
+                if not output_stream.is_playing:
+                    break
+                await asyncio.sleep(0.05)
+            if _active_delegated_tasks > 0:
+                return
+            callbacks.on_audio_level(0.0)
+            callbacks.on_state(
+                VoiceState.LISTENING if continuous else VoiceState.IDLE,
+                "Listening..." if continuous else "Ready",
+            )
+
         if not output_stream.is_playing:
             callbacks.on_audio_level(0.0)
             callbacks.on_state(
                 VoiceState.LISTENING if continuous else VoiceState.IDLE,
                 "Listening..." if continuous else "Ready",
             )
+        else:
+            asyncio.create_task(_reset_after_playback(), name="deskpilot-reset-speaking")
 
 
 class GeminiLiveVoiceBackend:
@@ -196,8 +341,28 @@ class GeminiLiveVoiceBackend:
     def _on_mic_chunk(self, chunk: bytes, level: float) -> None:
         if not self._listening or self._loop is None or self._callbacks is None:
             return
-        if self._config and self._config.voice.barge_in and level > 0.28 and self._speaker_stream and self._speaker_stream.is_playing:
-            self._speaker_stream.clear()
+        now = time.monotonic()
+        is_speaking = bool(self._speaker_stream and self._speaker_stream.is_playing)
+        if is_speaking:
+            self._last_speaking_ts = now
+            if self._config and self._config.voice.barge_in and level > 0.45:
+                self._barge_in_hits = getattr(self, "_barge_in_hits", 0) + 1
+                if self._barge_in_hits >= 3:
+                    self._barge_in_hits = 0
+                    self._speaker_stream.clear()
+                else:
+                    return
+            else:
+                self._barge_in_hits = 0
+                return
+        else:
+            self._barge_in_hits = 0
+            if (now - getattr(self, "_last_speaking_ts", 0.0)) < 0.45:
+                return
+
+        if self._config and self._config.voice.activation_mode == "continuous" and level < 0.015:
+            chunk = bytes(len(chunk))
+            level = 0.0
         self._callbacks.on_audio_level(level)
         if self._loop.is_running():
             def _put() -> None:
@@ -224,42 +389,58 @@ class GeminiLiveVoiceBackend:
         live_cfg = build_live_connect_config(vcfg, self._tools)
         continuous = vcfg.activation_mode == "continuous"
 
+        connected_once = False
         try:
-            async with client.aio.live.connect(
-                model=(vcfg.gemini_model or "gemini-3.8-live").strip(),
-                config=live_cfg,
-            ) as session:
-                self._session = session
-                self._ready_event.set()
+            while not self._stop_event.is_set():
+                try:
+                    async with client.aio.live.connect(
+                        model=(vcfg.gemini_model or "gemini-3.8-live").strip(),
+                        config=live_cfg,
+                    ) as session:
+                        self._session = session
+                        connected_once = True
+                        self._ready_event.set()
 
-                async def _send_audio() -> None:
-                    while not self._stop_event.is_set():
-                        chunk = await self._audio_queue.get()
-                        if self._stop_event.is_set():
-                            break
-                        await session.send_realtime_input(
-                            audio=types.Blob(data=chunk, mime_type="audio/pcm;rate=16000")
-                        )
+                        async def _send_audio() -> None:
+                            while not self._stop_event.is_set():
+                                chunk = await self._audio_queue.get()
+                                if self._stop_event.is_set():
+                                    break
+                                await session.send_realtime_input(
+                                    audio=types.Blob(data=chunk, mime_type="audio/pcm;rate=16000")
+                                )
 
-                self._sender_task = asyncio.create_task(_send_audio(), name="deskpilot-gemini-send")
-                async for message in session.receive():
-                    if self._stop_event.is_set():
+                        self._sender_task = asyncio.create_task(_send_audio(), name="deskpilot-gemini-send")
+                        try:
+                            while not self._stop_event.is_set():
+                                async for message in session.receive():
+                                    if self._stop_event.is_set():
+                                        break
+                                    await handle_live_message(
+                                        message,
+                                        session,
+                                        self._tools,
+                                        self._callbacks,
+                                        self._speaker_stream,
+                                        vcfg=vcfg, continuous=continuous,
+                                    )
+                        finally:
+                            self._session = None
+                            if self._sender_task and not self._sender_task.done():
+                                self._sender_task.cancel()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if not connected_once or self._stop_event.is_set():
+                        self._connect_error = f"Gemini Live connection failed: {exc}"
+                        self._ready_event.set()
+                        self._callbacks.on_error(self._connect_error)
+                        self._callbacks.on_state(VoiceState.ERROR, "Live error")
                         break
-                    await handle_live_message(
-                        message,
-                        session,
-                        self._tools,
-                        self._callbacks,
-                        self._speaker_stream,
-                        continuous=continuous,
-                    )
+                    logger.warning("Gemini Live session dropped (%s); reconnecting...", exc)
+                    await asyncio.sleep(1.5)
         except asyncio.CancelledError:
             pass
-        except Exception as exc:
-            self._connect_error = f"Gemini Live connection failed: {exc}"
-            self._ready_event.set()
-            self._callbacks.on_error(self._connect_error)
-            self._callbacks.on_state(VoiceState.ERROR, "Live error")
         finally:
             self._session = None
             if self._sender_task and not self._sender_task.done():

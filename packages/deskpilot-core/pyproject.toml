@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deskpilot-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "OS-agnostic domain models, ports, safety engine, event bus, and audit store for DeskPilot."
 requires-python = ">=3.10"
 license = { text = "MIT" }

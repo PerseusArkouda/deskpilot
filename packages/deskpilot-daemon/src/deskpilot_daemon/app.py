@@ -639,7 +639,13 @@ def create_app(
 
     @app.get("/api/v1/voice/status")
     async def voice_status() -> dict[str, Any]:
-        return v_mgr.status().model_dump(mode="json")
+        data = v_mgr.status().model_dump(mode="json")
+        try:
+            from deskpilot_voice.backends.cli_bridge import CLI_USAGE_STATS
+            data["cli_usage"] = dict(CLI_USAGE_STATS)
+        except Exception:
+            data["cli_usage"] = {}
+        return data
 
     @app.get("/api/v1/voice/capabilities")
     async def voice_capabilities(refresh: bool = False) -> dict[str, Any]:

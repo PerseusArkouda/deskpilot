@@ -291,14 +291,15 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
         return await resolved_backend.list_windows()
 
     @mcp.tool()
-    async def control_window(action: str, target: str | None = None) -> dict[str, Any]:
+    async def control_window(action: str, target: str | None = None, confirmed: bool = False) -> dict[str, Any]:
         """Control an application window directly without needing click coordinates.
 
         Args:
             action: 'minimize', 'maximize', 'restore', 'focus', 'close', 'snap_left', or 'snap_right'.
             target: Optional window title or app name (e.g. 'firefox', 'notepad', 'vscode'). Omit to target the active window.
+            confirmed: Set to True ONLY after the user explicitly confirms closing a protected app.
         """
-        req = WindowActionRequest(action=WindowActionType(action.lower()), target=target)
+        req = WindowActionRequest(action=WindowActionType(action.lower()), target=target, confirmed=confirmed)
         return await resolved_backend.control_window(req)
 
     @mcp.tool()
@@ -463,29 +464,40 @@ def create_mcp_server(backend: MCPBackend | DeskPilotService) -> MCPServer:
         """Clear all active DeskPilot visual overlays (or a single annotation by ID) from the user's screen."""
         return await resolved_backend.clear_overlay(annotation_id=annotation_id)
 
-    @mcp.tool()
-    async def inspect_region(
-        x: int,
-        y: int,
-        width: int,
-        height: int,
-        prompt: str = "Read all text and describe UI elements visible in this screen region.",
-    ) -> dict[str, Any]:
-        """Capture a specific screen rectangle and ask the local VLM to read text or explain visual details."""
-        bbox = BBox(x=x, y=y, width=max(8, width), height=max(8, height))
-        return await resolved_backend.inspect_region(bbox=bbox, prompt=prompt)
+    _vlm_enabled = False
+    try:
+        if isinstance(backend, DeskPilotService):
+            _vlm_enabled = bool(backend.config.vlm.enabled)
+        else:
+            from deskpilot_core.config import load_config
+            _vlm_enabled = bool(load_config().vlm.enabled)
+    except Exception:
+        _vlm_enabled = False
 
-    @mcp.tool()
-    async def visual_step(goal: str, execute: bool = True) -> dict[str, Any]:
-        """Use the local VLM (e.g. Qwen3-VL) to inspect the current screen, plan exact 0..1000 coordinates for a visual goal (games, canvases, sliders, custom UI), execute the action(s), and return clean JSON."""
-        return await resolved_backend.visual_step(goal=goal, execute=execute)
+    if _vlm_enabled:
+        @mcp.tool()
+        async def inspect_region(
+            x: int,
+            y: int,
+            width: int,
+            height: int,
+            prompt: str = "Read all text and describe UI elements visible in this screen region.",
+        ) -> dict[str, Any]:
+            """Capture a specific screen rectangle and ask the local VLM to read text or explain visual details."""
+            bbox = BBox(x=x, y=y, width=max(8, width), height=max(8, height))
+            return await resolved_backend.inspect_region(bbox=bbox, prompt=prompt)
 
-    @mcp.tool()
-    async def describe_screen(
-        prompt: str = "Describe what is currently visible on the user's screen, including web page content, video titles, text, and interactive controls.",
-    ) -> dict[str, Any]:
-        """Capture the active window and ask the local VLM to read/describe its visual content (web pages, YouTube videos, articles, images), also listing open visible browser tabs on browser windows."""
-        return await resolved_backend.describe_screen(prompt=prompt)
+        @mcp.tool()
+        async def visual_step(goal: str, execute: bool = True) -> dict[str, Any]:
+            """Use the local VLM (e.g. Qwen3-VL) to inspect the current screen, plan exact 0..1000 coordinates for a visual goal (games, canvases, sliders, custom UI), execute the action(s), and return clean JSON."""
+            return await resolved_backend.visual_step(goal=goal, execute=execute)
+
+        @mcp.tool()
+        async def describe_screen(
+            prompt: str = "Describe what is currently visible on the user's screen, including web page content, video titles, text, and interactive controls.",
+        ) -> dict[str, Any]:
+            """Capture the active window and ask the local VLM to read/describe its visual content (web pages, YouTube videos, articles, images), also listing open visible browser tabs on browser windows."""
+            return await resolved_backend.describe_screen(prompt=prompt)
 
     @mcp.tool()
     async def capture_screenshot(max_width: int = 1280, quality: int = 75) -> list[TextContent | ImageContent]:

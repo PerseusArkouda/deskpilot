@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deskpilot-voice"
-version = "0.1.0"
+version = "0.2.0"
 description = "Voice Companion subsystem for DeskPilot supporting Gemini 3.8 Live, Subscription CLI Bridge, and Local Offline LLM voice loops."
 requires-python = ">=3.10"
 license = { text = "MIT" }

@@ -66,6 +66,19 @@ export function SafetyControls({
   const [companionName, setCompanionName] = useState(config.companion.label);
   const [escWindow, setEscWindow] = useState(config.safety.double_esc_window_ms);
   const [mousePx, setMousePx] = useState(config.safety.mouse_override_px);
+  const [protectedApps, setProtectedApps] = useState<string[]>(
+    config.safety.protected_apps ?? ["firefox", "chrome", "msedge", "brave"]
+  );
+  const [newProtectedApp, setNewProtectedApp] = useState("");
+  const [blockCloseProtected, setBlockCloseProtected] = useState<boolean>(
+    config.safety.block_close_protected_apps ?? true
+  );
+  const [blockDestructiveHotkeys, setBlockDestructiveHotkeys] = useState<boolean>(
+    config.safety.block_destructive_hotkeys ?? true
+  );
+  const [customSafetyRules, setCustomSafetyRules] = useState<string>(
+    config.safety.custom_safety_rules ?? ""
+  );
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
   const colorGroupId = useId();
@@ -77,6 +90,10 @@ export function SafetyControls({
     setCompanionName(config.companion.label);
     setEscWindow(config.safety.double_esc_window_ms);
     setMousePx(config.safety.mouse_override_px);
+    setProtectedApps(config.safety.protected_apps ?? ["firefox", "chrome", "msedge", "brave"]);
+    setBlockCloseProtected(config.safety.block_close_protected_apps ?? true);
+    setBlockDestructiveHotkeys(config.safety.block_destructive_hotkeys ?? true);
+    setCustomSafetyRules(config.safety.custom_safety_rules ?? "");
   }, [config]);
 
   const themeSwatches: { id: CompanionTheme; label: string; dot: string }[] = [
@@ -110,6 +127,10 @@ export function SafetyControls({
           blacklist_title_patterns: nextPatterns,
           double_esc_window_ms: escWindow,
           mouse_override_px: mousePx,
+          protected_apps: protectedApps,
+          block_close_protected_apps: blockCloseProtected,
+          block_destructive_hotkeys: blockDestructiveHotkeys,
+          custom_safety_rules: customSafetyRules,
         },
       };
       const saved = await api.saveConfig(updated);
@@ -302,6 +323,146 @@ export function SafetyControls({
           </button>
         </div>
       </section>
+
+      {/* AI Guardrails (ACT Mode) */}
+      {config.safety.mode === "act" && (
+        <section
+          aria-labelledby="ai-guardrails-heading"
+          className="dp-surface space-y-4 rounded-none p-5 sm:p-6"
+        >
+          <div className="border-b border-[var(--border-subtle)] pb-3">
+            <h2
+              id="ai-guardrails-heading"
+              className="font-display inline-flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]"
+            >
+              <Shield className="h-5 w-5 text-[var(--info)]" aria-hidden="true" />
+              AI Guardrails (ACT Mode)
+            </h2>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              Applies to all connected AI models (Voice, Codex/CLI, and MCP clients).
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2.5 text-sm text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={blockCloseProtected}
+                onChange={(e) => {
+                  const v = e.target.checked;
+                  setBlockCloseProtected(v);
+                  void api.saveConfig({
+                    ...config,
+                    safety: { ...config.safety, block_close_protected_apps: v },
+                  }).then(onConfigSaved).catch(showError);
+                }}
+                className="h-5 w-5 accent-[var(--accent)]"
+              />
+              Protect listed apps from accidental window closing
+            </label>
+            <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2.5 text-sm text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={blockDestructiveHotkeys}
+                onChange={(e) => {
+                  const v = e.target.checked;
+                  setBlockDestructiveHotkeys(v);
+                  void api.saveConfig({
+                    ...config,
+                    safety: { ...config.safety, block_destructive_hotkeys: v },
+                  }).then(onConfigSaved).catch(showError);
+                }}
+                className="h-5 w-5 accent-[var(--accent)]"
+              />
+              Block destructive hotkeys (Alt+F4, Ctrl+Q, Ctrl+Shift+W) on protected apps
+            </label>
+          </div>
+
+          <div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newProtectedApp.trim()) return;
+                const next = Array.from(new Set([...protectedApps, newProtectedApp.trim()]));
+                setProtectedApps(next);
+                setNewProtectedApp("");
+                void api.saveConfig({
+                  ...config,
+                  safety: { ...config.safety, protected_apps: next },
+                }).then((saved) => { onConfigSaved(saved); showSuccess(t("settingsSaved")); }).catch(showError);
+              }}
+            >
+              <label htmlFor="protected-app-input" className="dp-kicker mb-1.5 block">
+                Protected Apps (never auto-closed)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="protected-app-input"
+                  value={newProtectedApp}
+                  onChange={(e) => setNewProtectedApp(e.target.value)}
+                  placeholder="e.g. firefox, chrome, code, premiere"
+                  className="dp-input min-h-[44px] flex-1 rounded-[2px] px-3 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[2px] bg-[var(--accent)] px-3.5 text-xs font-bold uppercase tracking-wide text-[var(--accent-fg)] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  {t("addButton")}
+                </button>
+              </div>
+            </form>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {protectedApps.map((app) => (
+                <span
+                  key={app}
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-3 pr-1 font-mono text-xs text-[var(--text-primary)]"
+                >
+                  <span>{app}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${app}`}
+                    onClick={() => {
+                      const next = protectedApps.filter((a) => a !== app);
+                      setProtectedApps(next);
+                      void api.saveConfig({
+                        ...config,
+                        safety: { ...config.safety, protected_apps: next },
+                      }).then((saved) => { onConfigSaved(saved); showSuccess(t("settingsSaved")); }).catch(showError);
+                    }}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] text-[var(--text-muted)] hover:text-[var(--danger-icon)] cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="custom-safety-rules" className="dp-kicker mb-1.5 block">
+              Custom Safety & Behavior Rules (All AI Models)
+            </label>
+            <textarea
+              id="custom-safety-rules"
+              rows={3}
+              value={customSafetyRules}
+              onChange={(e) => setCustomSafetyRules(e.target.value)}
+              placeholder="e.g. Never close browser tabs, edit, or delete files/folders without asking for confirmation first."
+              className="dp-input w-full rounded-[2px] px-3 py-2 text-sm"
+            />
+            <div className="mt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => void saveBlacklistAndThresholds()}
+                className="min-h-[40px] rounded-[2px] bg-[var(--accent)] px-4 py-2 text-xs font-bold uppercase tracking-wide text-[var(--accent-fg)] cursor-pointer"
+              >
+                {t("saveSafetyRules")}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Floating Desktop Companion */}
       <section

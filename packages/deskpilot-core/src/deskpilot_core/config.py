@@ -81,6 +81,12 @@ class SafetyConfig(BaseModel):
     mouse_override_px: int = 120
     preview_before_act_ms: int = 250
     require_verification: bool = True
+    protected_apps: list[str] = Field(
+        default_factory=lambda: ["firefox", "chrome", "msedge", "brave"]
+    )
+    block_close_protected_apps: bool = True
+    block_destructive_hotkeys: bool = True
+    custom_safety_rules: str = ""
 
 
 class OverlayConfig(BaseModel):
@@ -124,6 +130,7 @@ class VoiceConfig(BaseModel):
 
     enabled: bool = False
     backend: Literal["gemini_live", "subscription_cli", "local_llm"] = "gemini_live"
+    brain_delegation: Literal["direct", "subscription_cli"] = "direct"
     activation_mode: Literal["push_to_talk", "toggle", "continuous"] = "push_to_talk"
     ptt_hotkey: str = "alt+space"
     input_device: str = "default"
@@ -133,6 +140,7 @@ class VoiceConfig(BaseModel):
     gemini_voice: str = "Puck"
     cli_provider: Literal["agy", "claude", "codex", "custom"] = "agy"
     cli_model: str = ""
+    cli_reasoning_effort: Literal["low", "medium", "high"] = "low"
     text_only: bool = False
     cli_custom_command: str = ""
 

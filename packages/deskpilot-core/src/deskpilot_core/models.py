@@ -215,6 +215,7 @@ class WindowActionRequest(BaseModel):
 
     action: WindowActionType
     target: str | None = None
+    confirmed: bool = False
 
 
 class WindowActionResult(BaseModel):

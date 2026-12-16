@@ -38,6 +38,26 @@ export function VoiceSettings({
 }: VoiceSettingsProps) {
   const { t } = useAccessibility();
   const [draft, setDraft] = useState(config.voice);
+  const [cliUsage, setCliUsage] = useState<{
+    codex_calls?: number;
+    codex_tokens?: number;
+    codex_total_s?: number;
+    codex_last_s?: number;
+    codex_last_tokens?: number;
+  } | null>(null);
+
+  const refreshCliUsage = () => {
+    fetch("/api/v1/voice/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && d.cli_usage) setCliUsage(d.cli_usage);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshCliUsage();
+  }, []);
   const [caps, setCaps] = useState<VoiceCapabilities | null>(null);
   const [saving, setSaving] = useState(false);
   const [showKey, setShowKey] = useState(false);
@@ -212,7 +232,7 @@ export function VoiceSettings({
 
       {/* Active Mode Configuration */}
       <div className="dp-elevated space-y-4 rounded-none p-4 sm:p-5">
-        {draft.backend === "subscription_cli" && (
+        {(draft.backend === "subscription_cli" || (draft.backend === "gemini_live" && draft.brain_delegation === "subscription_cli")) && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-bold text-[var(--text-primary)]">
@@ -305,9 +325,69 @@ export function VoiceSettings({
                 ))}
               </select>
             </div>
+            {draft.cli_provider === "codex" && (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs uppercase tracking-wider text-[var(--text-secondary)]">
+                    Codex Reasoning Effort
+                  </label>
+                  <select
+                    value={draft.cli_reasoning_effort ?? "low"}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        cli_reasoning_effort: e.target.value as "low" | "medium" | "high",
+                      }))
+                    }
+                    className="w-full rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  >
+                    <option value="low">Low (Fastest — recommended for voice)</option>
+                    <option value="medium">Medium (Balanced)</option>
+                    <option value="high">High (Deep reasoning — slower)</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  <span>
+                    Codex Session:{" "}
+                    <strong className="text-[var(--text-primary)]">
+                      {cliUsage?.codex_calls ?? 0}
+                    </strong>{" "}
+                    calls ·{" "}
+                    <strong className="text-[var(--text-primary)]">
+                      {(cliUsage?.codex_tokens ?? 0).toLocaleString()}
+                    </strong>{" "}
+                    tokens
+                    {cliUsage?.codex_last_s ? ` · last ${cliUsage.codex_last_s}s` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={refreshCliUsage}
+                    className="rounded-[2px] border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+                  >
+                    Refresh
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
+        {draft.backend === "gemini_live" && (
+          <div className="mb-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
+            <label className="mb-1 block text-xs font-medium text-zinc-400">
+              Execution Brain (Action Delegation)
+            </label>
+            <select
+              value={draft.brain_delegation ?? "direct"}
+              onChange={(e) => updateVoice("brain_delegation", e.target.value as "direct" | "subscription_cli")}
+              className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-sm text-zinc-100"
+            >
+              <option value="direct">Direct — Gemini Live calls DeskPilot tools directly</option>
+              <option value="subscription_cli">Subscription CLI — Gemini Live for Voice, Codex/Claude CLI for Actions</option>
+            </select>
+          </div>
+        )}
         {draft.backend === "gemini_live" && (
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="sm:col-span-2">

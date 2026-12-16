@@ -104,7 +104,7 @@ class SafetyEngine:
         return self.check_mutation_allowed(window, action.value)
 
     def check_mutation_allowed(
-        self, window: WindowContext | None, operation: str
+        self, window: WindowContext | None, operation: str, confirmed: bool = False
     ) -> tuple[bool, str, str]:
         """Verify whether an OS-mutating operation is permitted under SafetyMode, kill-switch, and blacklist."""
         with self._lock:
@@ -126,7 +126,53 @@ class SafetyEngine:
             if blocked:
                 return False, "blocked", reason or "Target window is blacklisted."
 
+        if window is not None and operation == "window:close" and self._config.block_close_protected_apps and not confirmed:
+            if self.is_protected_app(window):
+                return (
+                    False,
+                    "blocked",
+                    f"Blocked closing protected app '{window.app_name}'. Ask the user for confirmation, then retry control_window with confirmed=True.",
+                )
+
         return True, "ok", "Operation permitted."
+
+    def is_protected_app(self, window: WindowContext | None) -> bool:
+        if window is None:
+            return False
+        app = (window.app_name or "").lower()
+        title = (window.title or "").lower()
+        with self._lock:
+            protected = list(self._config.protected_apps)
+        for entry in protected:
+            needle = entry.strip().lower()
+            if needle and (needle in app or needle in title):
+                return True
+        return False
+
+    def check_hotkey_allowed(
+        self, window: WindowContext | None, keys: list[str] | None
+    ) -> tuple[bool, str, str]:
+        if not keys or window is None:
+            return True, "ok", "Hotkey permitted."
+        with self._lock:
+            block_hk = self._config.block_destructive_hotkeys
+        if not block_hk or not self.is_protected_app(window):
+            return True, "ok", "Hotkey permitted."
+        norm = {k.strip().lower() for k in keys if k and k.strip()}
+        destructive = (
+            {"alt", "f4"},
+            {"ctrl", "q"},
+            {"ctrl", "shift", "w"},
+            {"cmd", "q"},
+        )
+        if norm in destructive:
+            combo = "+".join(keys)
+            return (
+                False,
+                "blocked",
+                f"Blocked destructive hotkey '{combo}' on protected app '{window.app_name}'. Ask the user first.",
+            )
+        return True, "ok", "Hotkey permitted."
 
     def snapshot(self) -> dict[str, object]:
         with self._lock:
@@ -139,4 +185,8 @@ class SafetyEngine:
                 "blacklist_title_patterns": list(self._config.blacklist_title_patterns),
                 "double_esc_window_ms": self._config.double_esc_window_ms,
                 "mouse_override_px": self._config.mouse_override_px,
+                "protected_apps": list(self._config.protected_apps),
+                "block_close_protected_apps": self._config.block_close_protected_apps,
+                "block_destructive_hotkeys": self._config.block_destructive_hotkeys,
+                "custom_safety_rules": self._config.custom_safety_rules,
             }
