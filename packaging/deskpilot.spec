@@ -65,8 +65,8 @@ for ext_pkg in (
 ):
     hiddenimports.extend(collect_submodules(ext_pkg, on_error="ignore"))
 
-datas.extend(collect_data_files("sounddevice", on_error="ignore"))
-datas.extend(collect_data_files("faster_whisper", on_error="ignore"))
+datas.extend(collect_data_files("sounddevice"))
+datas.extend(collect_data_files("faster_whisper"))
 binaries.extend(collect_dynamic_libs("sounddevice"))
 binaries.extend(collect_dynamic_libs("miniaudio"))
 binaries.extend(collect_dynamic_libs("ctranslate2"))
