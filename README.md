@@ -6,6 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20Streamable%20HTTP-cyan.svg)](https://modelcontextprotocol.io/)
+[![M8ven Score](https://m8ven.ai/badge/mcp/perseusarkouda/deskpilot)](https://m8ven.ai/mcp/perseusarkouda/deskpilot?s=readme)
 
 > **Invert the computer-use pipeline:** Instead of streaming continuous raw desktop video to a cloud frontier model, **DeskPilot** runs locally as your fast, private **eyes, overlay, and hands** — prioritizing deterministic OS Accessibility Trees + in-memory frame diffs in milliseconds, falling back to a local Vision-Language Model only when needed, and exposing a token-efficient **MCP** interface to external reasoning or voice assistants (Antigravity, Claude Desktop, Cursor, or any MCP-compatible voice/reasoning client).
 
